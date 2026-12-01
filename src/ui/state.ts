@@ -33,6 +33,8 @@ export const NO_PROJECT = ''
 
 /** What the person chose and expects to find again after a restart. */
 export const DEFAULT_TITLE = 'Simple Todo'
+/** The name of the view of every list's to-dos. It is not a list: nothing is stored in it. */
+export const ALL_LISTS_TITLE = 'All lists'
 export const MAX_TITLE_LENGTH = 40
 
 /** A title as stored: trimmed, within the limit, and never empty. */
@@ -253,6 +255,9 @@ export interface UiState {
   todos: Todo[]
   prefs: Prefs
   search: string
+  /** Whether every list's to-dos are shown. New to-dos still go to `prefs.list`. Not saved, so
+   *  the panel always opens on a list. */
+  allLists: boolean
   /** Whether the list's title is being renamed in place. */
   renaming: boolean
   /** Whether the search box is showing; the header's search icon opens it. */
@@ -277,6 +282,7 @@ export function initialState(): UiState {
     todos: [],
     prefs: DEFAULT_PREFS,
     search: '',
+    allLists: false,
     renaming: false,
     searching: false,
     projects: [],
@@ -371,9 +377,17 @@ export interface Counts {
   archived: number
 }
 
-/** The to-dos of the list being shown. */
-export function listTodos(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
-  return state.todos.filter((todo) => listOf(todo) === state.prefs.list)
+/** What decides which to-dos are shown: the list, or every list. */
+type Shown = Pick<UiState, 'todos' | 'prefs'> & Partial<Pick<UiState, 'allLists'>>
+
+/** The to-dos of the list being shown, or of every list. */
+export function listTodos(state: Shown): Todo[] {
+  return state.allLists ? [...state.todos] : state.todos.filter((todo) => listOf(todo) === state.prefs.list)
+}
+
+/** The title of what is shown: the list's, or ALL_LISTS_TITLE. */
+export function shownTitle(state: Shown): string {
+  return state.allLists ? ALL_LISTS_TITLE : currentList(state.prefs).title
 }
 
 export function countsOf(todos: readonly Todo[], today: string): Counts {
@@ -402,7 +416,7 @@ export function filterProjects(todos: readonly Todo[]): string[] {
 }
 
 /** Whether a filter hides anything that exists. A hidden project or tag with no tasks left hides nothing. */
-export function isFiltered(state: Pick<UiState, 'todos' | 'prefs'>): boolean {
+export function isFiltered(state: Shown): boolean {
   const todos = listTodos(state)
   const projects = filterProjects(todos)
   const tags = tagsOf(todos).map((tag) => tag.toLowerCase())
@@ -455,7 +469,7 @@ function sorted(todos: readonly Todo[], sort: Sort): Todo[] {
 }
 
 /** The tasks of the current list and tab, before the filter and search apply. */
-export function inView(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
+export function inView(state: Shown): Todo[] {
   const { view } = state.prefs
   return listTodos(state).filter((todo) => {
     if (view === 'archived') {
@@ -469,7 +483,7 @@ export function inView(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
 }
 
 /** The tasks listed, in order. Done tasks follow the open ones. */
-export function visibleTodos(state: Pick<UiState, 'todos' | 'prefs' | 'search'>, today: string): Todo[] {
+export function visibleTodos(state: Shown & Pick<UiState, 'search'>, today: string): Todo[] {
   const { prefs } = state
   const tags = prefs.tags.map((tag) => tag.toLowerCase())
   const known = tagsOf(listTodos(state)).map((tag) => tag.toLowerCase())

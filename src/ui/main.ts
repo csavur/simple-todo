@@ -615,6 +615,16 @@ function endRename(keep: boolean): void {
 
 function pickList(id: string): void {
   setPrefs({ list: id })
+  state.allLists = false
+  state.popover = null
+  state.row = null
+  state.confirmClear = false
+  render()
+}
+
+/** Shows every list's to-dos. New ones still go to the list last shown, which the form can change. */
+function showAllLists(): void {
+  state.allLists = true
   state.popover = null
   state.row = null
   state.confirmClear = false
@@ -623,6 +633,7 @@ function pickList(id: string): void {
 
 function newList(): void {
   setPrefs(addList(state.prefs, `l${newId()}`, 'New list'))
+  state.allLists = false
   state.row = null
   // Named straight away: a list called "New list" is not what anyone wants.
   startRename()
@@ -776,6 +787,8 @@ function onAct(act: string, target: HTMLElement): void {
       return render(['header', 'summary'])
     case 'list-pick':
       return pickList(value)
+    case 'list-all':
+      return showAllLists()
     case 'list-new':
       return newList()
     case 'list-delete':
@@ -1133,6 +1146,9 @@ function onInput(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
         project: field.value.startsWith(PROJECT_PREFIX) ? field.value.slice(PROJECT_PREFIX.length) : NO_PROJECT
       })
       return render(scope === 'add' ? ['composer'] : ['list'])
+    case 'list':
+      // Which list a new to-do goes to while every list is shown.
+      return setPrefs({ list: field.value })
     case 'priority':
       changeForm(scope, { priority: field.value as Priority })
       return render(scope === 'add' ? ['composer'] : ['list'])

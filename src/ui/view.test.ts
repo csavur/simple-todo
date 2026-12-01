@@ -85,6 +85,40 @@ test('the list menu switches lists and holds export, import and delete', () => {
   // The first list cannot be deleted.
   assert.ok(!listsPopover(stateOf()).includes('list-delete'))
   assert.ok(header(stateOf({ popover: 'lists' }), NOW).includes('class="popover lists-popover"'))
+  // With one list there is nothing to gather.
+  assert.ok(!listsPopover(stateOf()).includes('data-act="list-all"'))
+})
+
+test('All lists shows every list\'s to-dos, labelled, and asks which list a new one goes to', () => {
+  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'work' }
+  const todos: Todo[] = [...seed, { id: 'w', text: 'Work thing', done: false, createdAt: NOW, list: 'work' }]
+  const one = listsPopover(stateOf({ todos, prefs }))
+  assert.ok(one.includes('aria-checked="false" data-act="list-all" data-value=""'))
+  assert.ok(one.includes('<span class="grow truncate">All lists</span><span class="count">4</span>'))
+
+  const all = stateOf({ todos, prefs, allLists: true })
+  const menu = listsPopover(all)
+  assert.ok(menu.includes('aria-checked="true" data-act="list-all"'))
+  assert.ok(menu.includes('aria-checked="false" data-act="list-pick" data-value="work"'))
+  for (const act of ['title-edit', 'list-project-edit', 'export-markdown', 'import', 'list-delete']) {
+    assert.ok(!menu.includes(`data-act="${act}"`), act)
+  }
+  assert.ok(menu.includes('data-act="export-json"') && menu.includes('data-act="list-new"'))
+
+  const top = header(all, NOW)
+  assert.ok(top.includes('<span class="truncate">All lists</span>'))
+  assert.ok(top.includes('4 open'))
+  assert.ok(!top.includes('data-act="title-edit"'))
+
+  const rows = list(all, NOW, KINDS)
+  assert.ok(rows.includes('title="In the list Work"'))
+  assert.ok(rows.includes('title="In the list Simple Todo"'))
+  assert.ok(!list(stateOf({ todos, prefs }), NOW, KINDS).includes('title="In the list'))
+
+  const form = composer({ ...all, adding: true })
+  assert.ok(form.includes('data-input="list" data-scope="add"'))
+  assert.ok(form.includes('<option value="work" selected>Work</option>'))
+  assert.ok(!composer(stateOf({ todos, prefs, adding: true })).includes('data-input="list"'))
 })
 
 test('the filter lists projects with tasks and every priority, ticked unless hidden', () => {
