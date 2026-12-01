@@ -376,6 +376,17 @@ button:disabled {
   color: inherit;
 }
 
+.menu-two {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.menu-sub {
+  font-size: 11px;
+  color: var(--dim);
+}
+
 .tick {
   display: grid;
   place-items: center;
