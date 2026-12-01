@@ -44,6 +44,8 @@ export function cleanTitle(typed: string, fallback: string = DEFAULT_TITLE): str
 export interface TodoList {
   id: string
   title: string
+  /** The project new to-dos in the list start with. Absent: guessed from the title. Empty: none. */
+  project?: string
 }
 
 /** Which due days are listed. `week` is today and the seven days after it, overdue included. */
@@ -94,9 +96,13 @@ function strings(value: unknown): string[] {
 function parseLists(raw: Record<string, unknown>): TodoList[] {
   const lists: TodoList[] = []
   for (const item of Array.isArray(raw.lists) ? raw.lists : []) {
-    const { id, title } = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+    const { id, title, project } = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
     if (typeof id === 'string' && id && !lists.some((list) => list.id === id)) {
-      lists.push({ id, title: cleanTitle(typeof title === 'string' ? title : '') })
+      lists.push({
+        id,
+        title: cleanTitle(typeof title === 'string' ? title : ''),
+        ...(typeof project === 'string' ? { project: project.trim() } : {})
+      })
     }
   }
   if (!lists.some((list) => list.id === DEFAULT_LIST)) {
@@ -140,6 +146,40 @@ export function renameList(prefs: Prefs, id: string, title: string): Prefs {
   }
 }
 
+/** Sets the project new to-dos in a list start with: a name, NO_PROJECT for none, or null to guess. */
+export function setListProject(prefs: Prefs, id: string, project: string | null): Prefs {
+  return {
+    ...prefs,
+    lists: prefs.lists.map((list) => {
+      if (list.id !== id) {
+        return list
+      }
+      const { project: _project, ...rest } = list
+      return project === null ? rest : { ...rest, project: project.trim() }
+    })
+  }
+}
+
+/** A name with only its letters and digits, lowercased: "smbCMS" and "smb-cms" are the same. */
+function looseName(name: string): string {
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+/** The project whose name matches the list's title, ignoring case, spaces and punctuation. */
+export function guessListProject(list: TodoList, choices: readonly string[]): string | undefined {
+  const exact = choices.find((name) => name.toLowerCase() === list.title.toLowerCase())
+  const loose = looseName(list.title)
+  return exact ?? (loose ? choices.find((name) => looseName(name) === loose) : undefined)
+}
+
+/** The project new to-dos in a list start with, or undefined when the list has none. */
+export function listProject(list: TodoList, choices: readonly string[]): string | undefined {
+  if (list.project !== undefined) {
+    return list.project || undefined
+  }
+  return guessListProject(list, choices)
+}
+
 /** Removes a list and shows the first one. The first list can never be removed. */
 export function removeList(prefs: Prefs, id: string): Prefs {
   if (id === DEFAULT_LIST || !prefs.lists.some((list) => list.id === id)) {
@@ -159,6 +199,8 @@ export interface TaskForm {
   /** Whether the project is a name typed by hand (`customProject`). */
   custom: boolean
   customProject: string
+  /** Whether the project was chosen by hand: then switching lists keeps it. */
+  picked: boolean
   priority: Priority
   /** Tags as typed: separated by commas or spaces, with or without `#`. */
   tags: string
@@ -172,10 +214,20 @@ export const EMPTY_FORM: TaskForm = {
   project: NO_PROJECT,
   custom: false,
   customProject: '',
+  picked: false,
   priority: 'none',
   tags: '',
   due: '',
   preview: false
+}
+
+/** A new to-do's form, starting with the list's project unless one was chosen by hand. */
+export function withListProject(form: TaskForm, list: TodoList, choices: readonly string[]): TaskForm {
+  const project = listProject(list, choices)
+  if (form.picked || project === undefined || (!form.custom && form.project === project)) {
+    return form
+  }
+  return { ...form, custom: false, project }
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
@@ -187,6 +239,7 @@ export function parseDraft(stored: unknown): TaskForm {
     project: typeof raw.project === 'string' ? raw.project : NO_PROJECT,
     custom: raw.custom === true,
     customProject: typeof raw.customProject === 'string' ? raw.customProject : '',
+    picked: raw.picked === true,
     priority: (PRIORITIES as readonly string[]).includes(raw.priority as string)
       ? (raw.priority as Priority)
       : 'none',
@@ -255,6 +308,8 @@ export interface UiState {
   search: string
   /** Whether the list's title is being renamed in place. */
   renaming: boolean
+  /** Whether the list menu shows the choice of the list's default project. */
+  pickingListProject: boolean
   /** Whether the search box is showing; the header's search icon opens it. */
   searching: boolean
   /** Orca's projects, here and on paired servers. */
@@ -278,6 +333,7 @@ export function initialState(): UiState {
     prefs: DEFAULT_PREFS,
     search: '',
     renaming: false,
+    pickingListProject: false,
     searching: false,
     projects: [],
     adding: false,

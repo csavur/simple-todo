@@ -61,6 +61,9 @@ test('a backup comes back whole, once', () => {
   // Importing it again adds nothing.
   const again = importFile(backup, todos, lists, 'default', newId, 100, TODAY)
   assert.deepEqual(again, { todos: [], lists: [] })
+  // A list's default project comes back with it.
+  const withProject = exportJson([], [lists[0], { ...lists[1], project: 'web' }], 99)
+  assert.deepEqual(importFile(withProject, [], [lists[0]], 'default', newId, 100, TODAY).lists, [{ ...lists[1], project: 'web' }])
 })
 
 test('a checklist is imported into the list being shown', () => {

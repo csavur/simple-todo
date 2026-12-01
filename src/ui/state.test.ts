@@ -14,8 +14,10 @@ import {
   fieldsOf,
   filterProjects,
   formOf,
+  guessListProject,
   initialState,
   isFiltered,
+  listProject,
   moveTodo,
   nudgeTodo,
   NEW_AGENT,
@@ -30,11 +32,13 @@ import {
   setArchived,
   setDone,
   setList,
+  setListProject,
   startSend,
   toggled,
   updateTodo,
   visibleTodos,
   withAgents,
+  withListProject,
   workspaceOptions,
   type UiState
 } from './state.ts'
@@ -113,6 +117,41 @@ test('lists: the old single title becomes the first list, and lists can be added
   assert.equal(removed.list, 'default')
   // The first list stays.
   assert.equal(removeList(added, 'default'), added)
+})
+
+test('a list\'s default project: set, none, or guessed from its name', () => {
+  const stored = parsePrefs({ lists: [{ id: 'web', title: 'Web', project: ' web ' }, { id: 'misc', title: 'Misc', project: '' }, { id: 'x', title: 'X', project: 3 }] })
+  assert.deepEqual(stored.lists.slice(1), [{ id: 'web', title: 'Web', project: 'web' }, { id: 'misc', title: 'Misc', project: '' }, { id: 'x', title: 'X' }])
+
+  const choices = ['orca', 'smb-cms', 'smbcms-old', 'web app']
+  const list = (title: string, project?: string) => ({ id: 'l', title, ...(project !== undefined ? { project } : {}) })
+  assert.equal(guessListProject(list('smbCMS'), choices), 'smb-cms')
+  assert.equal(guessListProject(list('Web-App'), choices), 'web app')
+  assert.equal(guessListProject(list('ORCA'), choices), 'orca')
+  assert.equal(guessListProject(list('Errands'), choices), undefined)
+  assert.equal(guessListProject(list('!!'), choices), undefined)
+  assert.equal(listProject(list('smbCMS', 'orca'), choices), 'orca')
+  assert.equal(listProject(list('smbCMS', NO_PROJECT), choices), undefined)
+
+  const prefs = addList(DEFAULT_PREFS, 'w', 'Work')
+  assert.equal(currentList(setListProject(prefs, 'w', 'orca')).project, 'orca')
+  assert.equal(currentList(setListProject(prefs, 'w', NO_PROJECT)).project, '')
+  assert.ok(!('project' in currentList(setListProject(setListProject(prefs, 'w', 'orca'), 'w', null))))
+})
+
+test('a new to-do starts in the list\'s project, unless one was picked by hand', () => {
+  const choices = ['orca', 'smb-cms']
+  const smb = { id: 's', title: 'smbCMS' }
+  const draft = { ...EMPTY_FORM, text: 'half', project: 'orca' }
+  assert.deepEqual(withListProject(draft, smb, choices), { ...draft, project: 'smb-cms' })
+  assert.deepEqual(withListProject({ ...draft, custom: true, customProject: 'x' }, smb, choices).project, 'smb-cms')
+  assert.equal(withListProject({ ...draft, custom: true }, smb, choices).custom, false)
+  const picked = { ...draft, picked: true }
+  assert.equal(withListProject(picked, smb, choices), picked)
+  // A list with no default keeps the last project.
+  assert.equal(withListProject(draft, { id: 'e', title: 'Errands' }, choices), draft)
+  assert.equal(withListProject(draft, { id: 'n', title: 'smbCMS', project: '' }, choices), draft)
+  assert.equal(parseDraft({ picked: true }).picked, true)
 })
 
 test('a form stands for trimmed fields, with empty ones left out', () => {

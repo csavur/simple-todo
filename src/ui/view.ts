@@ -26,6 +26,7 @@ import {
   DUE_FILTER_LABELS,
   DUE_FILTERS,
   filterProjects,
+  guessListProject,
   inView,
   isFiltered,
   listTodos,
@@ -212,12 +213,32 @@ export function listsPopover(state: UiState): string {
             <button class="text-button" type="button" data-act="list-delete-no">Keep</button>
             <button class="text-button danger" type="button" data-act="list-delete-yes">Delete</button></div>`
         : item('list-delete', 'trash', 'Delete this list', 'danger')
+  const choices = projectChoices(state)
+  const guess = guessListProject(current, choices)
+  if (state.pickingListProject) {
+    const radio = (value: string, label: string, on: boolean, sub = '') =>
+      `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${on}" data-act="list-project-pick" data-value="${e(value)}"><span class="tick">${on ? icon('check') : ''}</span><span class="grow ${sub ? 'menu-two' : 'truncate'}">${sub ? `<span>${e(label)}</span><span class="menu-sub truncate">${e(sub)}</span>` : e(label)}</span></button>`
+    // A default that no longer exists anywhere still shows, as itself.
+    const names = current.project && !choices.includes(current.project) ? [...choices, current.project] : choices
+    return `<div class="popover lists-popover" role="menu" aria-label="Default project">
+      <div class="menu-head"><span class="menu-title">Default project for "${e(current.title)}"</span></div>
+      ${radio(LIST_PROJECT_AUTO, 'Match the list name', current.project === undefined, guess ?? 'No project matches; the last one used')}
+      ${radio(LIST_PROJECT_NONE, 'None', current.project === NO_PROJECT, 'The last one used')}
+      <div class="menu-rule"></div>
+      ${names.map((name) => radio(PROJECT_PREFIX + name, name, current.project === name)).join('')}
+      <div class="menu-rule"></div>
+      <button class="menu-item" type="button" role="menuitem" data-act="list-project-cancel"><span class="grow">Back</span></button>
+    </div>`
+  }
+  const projectNow = current.project === undefined ? (guess ? `${guess} (from the name)` : 'The last one used') : current.project || 'None: the last one used'
+  const defaultProject = `<button class="menu-item" type="button" role="menuitem" data-act="list-project-edit" title="New to-dos in this list start with this project">${icon('folder', 'lead')}<span class="grow menu-two"><span>Default project…</span><span class="menu-sub truncate">${e(projectNow)}</span></span></button>`
   return `<div class="popover lists-popover" role="menu">
     <div class="menu-head"><span class="menu-title">Lists</span></div>
     ${lists}
     ${item('list-new', 'plus', 'New list')}
     <div class="menu-rule"></div>
     ${item('title-edit', 'edit', 'Rename this list')}
+    ${defaultProject}
     ${item('export-markdown', 'download', 'Export as Markdown')}
     ${item('export-json', 'download', 'Export a backup (JSON)')}
     ${item('import', 'upload', 'Import a file…')}
@@ -310,6 +331,9 @@ function option(value: string, label: string, selected: boolean): string {
 const OTHER = 'other'
 const NO_CHOICE = 'none'
 export const PROJECT_PREFIX = 'p:'
+/** Values of the list's default project menu, besides a prefixed project name. */
+export const LIST_PROJECT_AUTO = 'auto'
+export const LIST_PROJECT_NONE = 'none'
 
 // Two lines, to show how a to-do reads best: its first line is drawn as the title. The line
 // break is written as a character reference so it survives inside the attribute.

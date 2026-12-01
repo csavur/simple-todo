@@ -330,3 +330,23 @@ test('the toast shows a message, escaped', () => {
   assert.ok(!html.includes('data-act="undo"'))
   assert.ok(toast(stateOf({ toast: { tone: 'neutral', text: 'Deleted.', undo: [] } })).includes('data-act="undo">Undo</button>'))
 })
+
+test('the list menu shows and sets the list\'s default project', () => {
+  const prefs = (title: string, project?: string) => ({
+    ...DEFAULT_PREFS,
+    lists: [{ id: 'default', title, ...(project !== undefined ? { project } : {}) }]
+  })
+  const guessed = listsPopover(stateOf({ prefs: prefs('Web') }))
+  assert.ok(guessed.includes('data-act="list-project-edit"'))
+  assert.ok(guessed.includes('web (from the name)'))
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Errands') })).includes('The last one used'))
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Web', 'orca') })).includes('<span class="menu-sub truncate">orca</span>'))
+
+  const picking = listsPopover(stateOf({ prefs: prefs('Web', 'orca'), pickingListProject: true }))
+  assert.ok(!picking.includes('data-act="list-project-edit"'))
+  assert.ok(picking.includes('aria-checked="true" data-act="list-project-pick" data-value="p:orca"'))
+  assert.ok(picking.includes('aria-checked="false" data-act="list-project-pick" data-value="auto"'))
+  assert.ok(picking.includes('data-value="none"'))
+  // A default that no longer exists still shows.
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Web', 'gone'), pickingListProject: true })).includes('data-value="p:gone"'))
+})

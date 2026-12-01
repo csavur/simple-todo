@@ -9,6 +9,8 @@ export const EXPORT_VERSION = 1
 export interface ListName {
   id: string
   title: string
+  /** The project new to-dos in the list start with. Absent: guessed from the title. Empty: none. */
+  project?: string
 }
 
 /** Everything, as a backup file: every list and every to-do, archived ones included. */
@@ -190,9 +192,9 @@ export function importFile(
     const have = new Set(existing.map((todo) => todo.id))
     const lists: ListName[] = []
     for (const item of Array.isArray(backup.lists) ? backup.lists : []) {
-      const { id, title } = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+      const { id, title, project } = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
       if (typeof id === 'string' && id && typeof title === 'string' && !knownLists.some((l) => l.id === id) && !lists.some((l) => l.id === id)) {
-        lists.push({ id, title })
+        lists.push({ id, title, ...(typeof project === 'string' ? { project: project.trim() } : {}) })
       }
     }
     const valid = new Set([DEFAULT_LIST, ...knownLists.map((l) => l.id), ...lists.map((l) => l.id)])
