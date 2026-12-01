@@ -19,6 +19,7 @@ import type { AgentOption } from '../protocol.ts'
 import {
   agentKey,
   agentPlace,
+  ALL_LISTS_TITLE,
   canSend,
   countsOf,
   currentList,
@@ -33,6 +34,7 @@ import {
   NEW_AGENT,
   NO_PROJECT,
   projectChoices,
+  shownTitle,
   SORT_LABELS,
   SORTS,
   visibleTodos,
@@ -196,16 +198,20 @@ export function listsPopover(state: UiState): string {
   const current = currentList(state.prefs)
   const openIn = (id: string) =>
     state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) === id && !todo.done && todo.archivedAt === undefined).length
-  const lists = state.prefs.lists
-    .map(
-      (list) =>
-        `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${list.id === current.id}" data-act="list-pick" data-value="${e(list.id)}"><span class="tick">${list.id === current.id ? icon('check') : ''}</span><span class="grow truncate">${e(list.title)}</span><span class="count">${openIn(list.id)}</span></button>`
-    )
-    .join('')
+  const listItem = (act: string, value: string, title: string, on: boolean, count: number) =>
+    `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${on}" data-act="${act}" data-value="${e(value)}"><span class="tick">${on ? icon('check') : ''}</span><span class="grow truncate">${e(title)}</span><span class="count">${count}</span></button>`
+  const openAll = state.todos.filter((todo) => !todo.done && todo.archivedAt === undefined).length
+  const lists =
+    (state.prefs.lists.length > 1
+      ? `${listItem('list-all', '', ALL_LISTS_TITLE, state.allLists, openAll)}<div class="menu-rule"></div>`
+      : '') +
+    state.prefs.lists
+      .map((list) => listItem('list-pick', list.id, list.title, !state.allLists && list.id === current.id, openIn(list.id)))
+      .join('')
   const item = (act: string, name: IconName, label: string, className = '') =>
     `<button class="menu-item ${className}" type="button" role="menuitem" data-act="${act}">${icon(name, 'lead')}<span class="grow">${label}</span></button>`
   const remove =
-    current.id === DEFAULT_LIST
+    current.id === DEFAULT_LIST || state.allLists
       ? ''
       : state.confirmList
         ? `<div class="menu-confirm"><span class="grow">Delete "${e(current.title)}" and its to-dos?</span>
@@ -217,10 +223,15 @@ export function listsPopover(state: UiState): string {
     ${lists}
     ${item('list-new', 'plus', 'New list')}
     <div class="menu-rule"></div>
-    ${item('title-edit', 'edit', 'Rename this list')}
-    ${item('export-markdown', 'download', 'Export as Markdown')}
+    ${
+      // What acts on one list waits until one is picked.
+      state.allLists
+        ? ''
+        : `${item('title-edit', 'edit', 'Rename this list')}
+    ${item('export-markdown', 'download', 'Export as Markdown')}`
+    }
     ${item('export-json', 'download', 'Export a backup (JSON)')}
-    ${item('import', 'upload', 'Import a file…')}
+    ${state.allLists ? '' : item('import', 'upload', 'Import a file…')}
     ${item('copy-inbox', 'copy', 'Copy instructions for agents')}
     ${remove ? `<div class="menu-rule"></div>${remove}` : ''}
   </div>`
@@ -238,9 +249,12 @@ export function header(state: UiState, now: number): string {
   const filtered = isFiltered(state)
   const filterOpen = state.popover === 'filter'
   const listsOpen = state.popover === 'lists'
-  const title = currentList(state.prefs).title
+  const title = shownTitle(state)
   // A list still called by the default name shows its pencil all the time, as an invitation.
   const unnamed = state.prefs.lists.length === 1 && title === DEFAULT_TITLE
+  const rename = state.allLists
+    ? ''
+    : `<button class="title-edit${unnamed ? ' unnamed' : ''}" type="button" data-act="title-edit" title="Rename" aria-label="Rename the list, now &quot;${e(title)}&quot;">${icon('edit')}</button>`
   return `<div class="header">
     <div class="grow">
       ${
@@ -248,7 +262,7 @@ export function header(state: UiState, now: number): string {
           ? `<input class="title-input" data-input="title" maxlength="${MAX_TITLE_LENGTH}" aria-label="List name" value="${e(title)}" autocomplete="off" spellcheck="false">`
           : `<div class="title-row anchor">
               <button class="title" type="button" data-act="lists-toggle" aria-expanded="${listsOpen}" title="Lists, export and import"><span class="truncate">${e(title)}</span>${icon('chevron', 'title-caret')}</button>
-              <button class="title-edit${unnamed ? ' unnamed' : ''}" type="button" data-act="title-edit" title="Rename" aria-label="Rename the list, now &quot;${e(title)}&quot;">${icon('edit')}</button>
+              ${rename}
               ${listsOpen ? listsPopover(state) : ''}
             </div>`
       }
@@ -325,8 +339,20 @@ export function taskForm(state: UiState, form: TaskForm, scope: 'add' | 'edit'):
   const body = form.preview
     ? `<div class="preview md">${form.text.trim() ? renderMarkdown(form.text, { readOnly: true }) : '<span class="muted">Nothing to preview.</span>'}</div>`
     : `<textarea class="field textarea" rows="3" data-input="text" data-scope="${scope}" placeholder="${TEXT_PLACEHOLDER}" aria-label="${scope === 'add' ? 'New to-do' : 'Edit to-do'}">${e(form.text)}</textarea>`
+  // Showing every list, a new to-do needs to be told which one it goes to.
+  const target =
+    scope === 'add' && state.allLists
+      ? `<div class="form-row">
+      <label class="select-wrap grow">${icon('list', 'lead')}
+        <select class="field select" data-input="list" data-scope="${scope}" aria-label="List">
+          ${state.prefs.lists.map((list) => option(list.id, list.title, list.id === state.prefs.list)).join('')}
+        </select>${icon('chevron', 'caret')}
+      </label>
+    </div>`
+      : ''
   return `<div class="form" data-scope="${scope}">
     ${body}
+    ${target}
     <div class="form-row">
       <label class="select-wrap grow">${icon('folder', 'lead')}
         <select class="field select" data-input="project" data-scope="${scope}" aria-label="Project">
@@ -528,6 +554,7 @@ export function row(
   const agent = todo.agent
   // While an agent is still on it, say what the agent is doing; once it is gone, only that it was sent.
   const agentState = agent?.state && !(agent.state === 'done' && !agent.started) ? agent.state : null
+  const listTitle = state.prefs.lists.find((candidate) => candidate.id === (todo.list ?? DEFAULT_LIST))?.title ?? ''
   const meta = [
     priority === 'none'
       ? ''
@@ -538,6 +565,7 @@ export function row(
     progress.total > 0
       ? `<span class="meta-item progress" title="${progress.done} of ${progress.total} done"><span class="bar"><span style="width:${Math.round((progress.done / progress.total) * 100)}%"></span></span>${progress.done}/${progress.total}</span>`
       : '',
+    state.allLists ? `<span class="meta-item" title="In the list ${e(listTitle)}">${icon('list')}<span class="truncate">${e(listTitle)}</span></span>` : '',
     todo.project ? `<span class="meta-item">${icon('folder')}<span class="truncate">${e(todo.project)}</span></span>` : '',
     ...(todo.tags ?? []).map((tag) => `<button class="chip" type="button" data-act="tag" data-value="${e(tag)}" title="Show only #${e(tag)}">#${e(tag)}</button>`),
     agent

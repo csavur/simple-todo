@@ -19,7 +19,7 @@ Orca lists the access the plugin asks for (see [Access](#access)) and installs i
 - **Markdown to-dos**: a multi-line editor with a preview. Type `/` for a menu of headings, lists, checklists, quotes, code and emphasis. Enter continues a list. Tick boxes in a to-do can be ticked right in the list, and the card shows how many are done.
 - **Priorities and due days**: Urgent, High, Medium, Low, and an optional due day shown as "Today", "Tomorrow" or "2d overdue". A desktop notification says when a to-do becomes due.
 - **Projects and tags**: tag a to-do with one of your Orca projects (paired Orca servers included) or any name you type, and with free tags such as `#bug`.
-- **Lists**: several named lists; the list's name at the top opens the menu to switch, add, rename and delete them.
+- **Lists**: several named lists; the list's name at the top opens the menu to switch, add, rename and delete them. **All lists**, at the top of that menu, shows the to-dos of every list together, each marked with its list; the form then asks which list a new to-do goes to. The panel always opens on a list, never on All lists.
 - **Find and order**: a status dropdown (open, done, all, archived), a search box, a filter menu for projects, priorities, tags and due days, and sorting by priority, due day or age. Drag a to-do by its handle to keep your own order.
 - **Send to an agent**: hand a to-do to an agent already running in a terminal, in any workspace or on a paired server, or start a new agent with it. The card then shows what that agent is doing, and can mark the to-do done when the agent finishes.
 - **From an agent**: ask a coding agent to add a to-do and it lands in the list. The plugin installs the skill that tells agents how (see [Agents](#agents)).
