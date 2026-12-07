@@ -47,6 +47,7 @@ Every few seconds the plugin brings the folder and the panel into step:
   ```
 
   Tags are `#tags`, the project is a `#project/…` tag, the priority is 🔺 (urgent), ⏫ (high), 🔼 (medium) or 🔽 (low), and 📅 and ✅ are the due and done days. With the Tasks plugin, its queries find them.
+- **Add the Simple Todo look to Obsidian**, in the same menu, writes a CSS snippet into the vault (`.obsidian/snippets/simple-todo.css`); turn on "simple-todo" in Obsidian's Appearance settings, under CSS snippets. In Reading view and Tasks queries, due days then read as the panel says them ("Today", "Tomorrow", "2d overdue", in its colors), priorities as flags and projects as pills. Due days and priorities need the Tasks plugin. The editor shows the lines as written.
 - The `%%…%%` after the text keeps the to-do's address (`WEB-12`), id, exact times and card color. Obsidian hides it when reading; leave it alone when you edit a line.
 - In Obsidian you can tick a box, change a line, delete a line, or move one to another list's note. Type a new line (with or without `- [ ]`) to add a to-do, with the fields above or the markers agents use (`!high @project #tag due:2026-01-31`); it gets its address on the next sync.
 - A to-do changed in both places between two syncs keeps the panel's version, and the plugin log says so.
