@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "simple-todo",
   "name": "Simple Todo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags, colors and lists, tagged with your Orca projects. Send one to an agent and it reports back when it is done. The lists can live in an Obsidian vault.",
   "license": "MIT",
   "author": {
@@ -39,6 +39,18 @@
       "path": "assets/screenshots/showcase-panel-light.png",
       "alt": "The panel with to-dos that need you first and a progress bar, the new to-do form with colored projects, and card colors.",
       "caption": "Needs you, progress, projects and card colors",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshots/showcase-lists-dark.png",
+      "alt": "The list menu with All lists and each list's own actions, beside All lists: every to-do, each led by the list it is in.",
+      "caption": "Every list in one menu, and all of them together",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/showcase-lists-light.png",
+      "alt": "The list menu with All lists and each list's own actions, beside All lists: every to-do, each led by the list it is in.",
+      "caption": "Every list in one menu, and all of them together",
       "theme": "light"
     }
   ],

@@ -140,9 +140,30 @@ export interface Scene {
   alt: string
   height: number
   state: UiState
+  /** A list in the menu shown as pointed at, so its rename, project and delete show. */
+  pointAt?: string
 }
 
 const reviewTodo = work.find((todo) => todo.id === 'review') as Todo
+
+// Three lists, for the scenes of 0.3.0's list menu and All lists.
+const listed = {
+  ...prefs,
+  list: 'web',
+  lists: [
+    { id: 'default', title: 'Work' },
+    { id: 'web', title: 'Web App' },
+    { id: 'home', title: 'Personal' }
+  ]
+}
+const inLists: Todo[] = [
+  ...work
+    .filter((todo) => ['billing', 'review', 'flaky'].includes(todo.id))
+    .map((todo) => ({ ...todo, list: 'web' })),
+  ...work.filter((todo) => ['keys', 'notes'].includes(todo.id)),
+  { id: 'passport', ref: 'TODO-3', text: 'Renew the passport', done: false, createdAt: minutes(60 * 20), list: 'home', due: days(5) },
+  { id: 'dentist', ref: 'TODO-4', text: 'Book the dentist', done: false, createdAt: minutes(60 * 44), list: 'home', priority: 'low' }
+]
 
 export const SCENES: Scene[] = [
   {
@@ -200,5 +221,20 @@ export const SCENES: Scene[] = [
       prefs: { ...prefs, sort: 'manual' },
       row: { kind: 'card-color', id: 'notes' }
     })
+  },
+  {
+    id: 'lists-menu',
+    caption: 'Every list in one menu',
+    alt: 'The list menu: All lists, each list with its rename, default project and delete, export and import, and the Obsidian vault folder.',
+    height: 520,
+    pointAt: 'home',
+    state: base({ todos: inLists, prefs: listed, popover: 'lists', vaultFolder: '~/Obsidian/To-dos' } as Partial<UiState>)
+  },
+  {
+    id: 'all-lists',
+    caption: 'All lists',
+    alt: 'Every list\'s to-dos together, each card led by the list it is in.',
+    height: 760,
+    state: base({ todos: inLists, prefs: listed, allLists: true })
   }
 ]
