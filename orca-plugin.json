@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "simple-todo",
   "name": "Simple Todo",
-  "version": "0.2.0",
-  "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags, colors and lists, tagged with your Orca projects. Send one to an agent and it reports back when it is done.",
+  "version": "0.3.0",
+  "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags, colors and lists, tagged with your Orca projects. Send one to an agent and it reports back when it is done. The lists can live in an Obsidian vault.",
   "license": "MIT",
   "author": {
     "name": "Celal Savur",
