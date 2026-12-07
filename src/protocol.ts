@@ -3,6 +3,7 @@
 // panel asks it to. The task list itself is not part of the contract: both sides read it from
 // the plugin's storage (see core/types.ts); the panel's changes to it go through the worker.
 import type { ListChange } from './core/listChange.ts'
+import type { Prefs } from './ui/state.ts'
 
 export interface OrcaWorkspace {
   id: string
@@ -71,11 +72,16 @@ declare module 'orca' {
       input: WorkspaceRef & { agent: string; prompt: string; todoId?: string; title?: string }
       output: Outcome<{ terminalId?: string }>
     }
+    /** Whether a folder is there, before it is saved as the vault folder. */
+    'vault.check': { input: { folder: string }; output: { exists: boolean } }
     /** The file agents append to-dos to. */
     'inbox.path': { output: { path: string } }
     /** Applies what the panel changed in the list to the list as it stands, in turn with the
      *  worker's own changes, so neither wipes out the other (see core/listChange.ts). */
     'todos.change': { input: ListChange; output: Outcome }
+    /** Applies the preferences the panel changed to those stored, in the same queue, so the
+     *  worker's own change of the lists (from a vault) and the panel's never undo each other. */
+    'prefs.change': { input: { patch: Partial<Prefs> }; output: Outcome }
     /** Shows the terminal of the agent a to-do was sent to; when it has closed, resumes its
      *  session, else shows its workspace. Answers which it did. */
     'agent.open': { input: { todoId: string }; output: Outcome<{ how: 'focused' | 'resumed' | 'workspace' }> }

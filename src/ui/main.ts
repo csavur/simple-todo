@@ -361,9 +361,58 @@ function colorProjects(): void {
   }
 }
 
+/**
+ * Shows the preferences as changed at once, and has only the fields changed stored, by the worker,
+ * over what is stored: the worker changes the lists too, to match a vault, and neither must undo
+ * the other.
+ */
 function setPrefs(patch: Partial<Prefs>): void {
   state.prefs = { ...state.prefs, ...patch }
-  save(PREFS_KEY, state.prefs)
+  void storePrefs(patch)
+}
+
+/** Preference changes sent and not yet stored; the stored lists are read again once they are in. */
+let pendingPrefs = 0
+let prefsMeanwhile = false
+
+async function storePrefs(patch: Partial<Prefs>): Promise<void> {
+  pendingPrefs++
+  try {
+    const outcome = await orca.plugin.request('prefs.change', { patch })
+    if (!outcome.ok) {
+      throw new Error(outcome.error)
+    }
+  } catch {
+    // No worker took it: applied here, over what is stored now.
+    try {
+      const stored = await orca.storage.get(PREFS_KEY)
+      const before = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
+      await orca.storage.set(PREFS_KEY, { ...before, ...patch } as never)
+    } catch (error) {
+      showToast('danger', `Could not save: ${report(error)}`)
+    }
+  } finally {
+    pendingPrefs--
+    if (pendingPrefs === 0 && prefsMeanwhile) {
+      prefsMeanwhile = false
+      void readLists()
+    }
+  }
+}
+
+/** Takes the stored lists as shown: the worker adds, renames and removes them to match a vault.
+ *  The rest of the preferences are this panel's own. */
+async function readLists(): Promise<void> {
+  const { lists } = parsePrefs(await orca.storage.get(PREFS_KEY))
+  if (pendingPrefs > 0) {
+    prefsMeanwhile = true
+    return
+  }
+  if (JSON.stringify(lists) !== JSON.stringify(state.prefs.lists)) {
+    const list = lists.some((item) => item.id === state.prefs.list) ? state.prefs.list : lists[0].id
+    state.prefs = { ...state.prefs, lists, list }
+    render()
+  }
 }
 
 let draftTimer: ReturnType<typeof setTimeout> | undefined
@@ -697,6 +746,50 @@ document.addEventListener('dragend', () => {
   clearDropMarks()
 })
 
+// --- the vault folder ----------------------------------------------------------------------
+
+function startVaultEdit(): void {
+  state.editingVault = true
+  render(['header'])
+  const input = document.querySelector<HTMLInputElement>('[data-input="vault"]')
+  input?.focus()
+  input?.select()
+}
+
+/** Saves the folder in the box as the vault folder setting, once the worker has found it. */
+async function saveVault(): Promise<void> {
+  const input = document.querySelector<HTMLInputElement>('[data-input="vault"]')
+  // Windows' "Copy as path" puts quotes around it.
+  const folder = (input?.value ?? '').trim().replace(/^"(.*)"$/, '$1').trim()
+  if (folder) {
+    const check = await orca.plugin.request('vault.check', { folder }).catch(() => null)
+    if (check && !check.exists) {
+      return showToast('danger', `There is no folder at ${folder}. Make it in your vault first, then save.`)
+    }
+  }
+  try {
+    await orca.settings.set('vaultFolder', folder)
+  } catch (error) {
+    return showToast('danger', `Could not save the vault folder: ${report(error)}`)
+  }
+  state.vaultFolder = folder
+  state.editingVault = false
+  state.popover = null
+  render(['header', 'summary'])
+  showToast('success', folder ? `Syncing the lists with ${folder}` : 'Vault sync is off')
+}
+
+async function loadVaultFolder(): Promise<void> {
+  const value = await orca.settings.get('vaultFolder').catch(() => undefined)
+  const folder = typeof value === 'string' ? value.trim() : ''
+  if (folder !== state.vaultFolder) {
+    state.vaultFolder = folder
+    if (state.popover === 'lists' && !state.editingVault) {
+      render(['header'])
+    }
+  }
+}
+
 // --- renaming the list ---------------------------------------------------------------------
 
 /** Keeps the rename box as wide as its text where the browser cannot size it from CSS alone. */
@@ -937,6 +1030,7 @@ function onAct(act: string, target: HTMLElement): void {
       state.popover = state.popover === 'lists' ? null : 'lists'
       state.confirmList = null
       state.listsMore = false
+      state.editingVault = false
       return render(['header', 'summary'])
     case 'lists-more':
       state.listsMore = !state.listsMore
@@ -969,6 +1063,13 @@ function onAct(act: string, target: HTMLElement): void {
       return (document.getElementById('import-file') as HTMLInputElement).click()
     case 'copy-inbox':
       return void copyInboxInstructions()
+    case 'vault-edit':
+      return startVaultEdit()
+    case 'vault-cancel':
+      state.editingVault = false
+      return render(['header'])
+    case 'vault-save':
+      return void saveVault()
     case 'search-toggle':
       return setSearching(!state.searching)
     case 'form-submit':
@@ -1410,6 +1511,14 @@ document.addEventListener('keydown', (event) => {
       closeMenu()
     }
   }
+  if (target.dataset?.input === 'vault' && (event.key === 'Enter' || event.key === 'Escape')) {
+    event.preventDefault()
+    if (event.key === 'Enter') {
+      return void saveVault()
+    }
+    state.editingVault = false
+    return render(['header'])
+  }
   if (target.dataset?.input === 'title' && (event.key === 'Enter' || event.key === 'Escape')) {
     event.preventDefault()
     return endRename(event.key === 'Enter')
@@ -1560,6 +1669,15 @@ async function start(): Promise<void> {
 
   // Another open panel of this plugin, or the worker, changed the list.
   orca.storage.onDidChange(({ key }) => {
+    if (key === PREFS_KEY) {
+      // Read once the panel's own changes are in: until then the stored lists may be older.
+      if (pendingPrefs > 0) {
+        prefsMeanwhile = true
+        return
+      }
+      void readLists()
+      return
+    }
     if (key === REFS_KEY) {
       // The worker gave addresses to to-dos from the inbox.
       void orca.storage.get(REFS_KEY).then((stored) => {
@@ -1588,6 +1706,10 @@ async function start(): Promise<void> {
       }
     })
     .catch(() => undefined)
+
+  void loadVaultFolder()
+  // Also changed under the plugin in Orca's Settings.
+  orca.settings.onDidChange(() => void loadVaultFolder())
 
   void loadProjects()
   orca.on('workspace.created', () => void loadProjects())

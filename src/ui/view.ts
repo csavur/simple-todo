@@ -240,6 +240,21 @@ export function listsPopover(state: UiState): string {
     .join('')
   const item = (act: string, name: IconName, label: string, className = '') =>
     `<button class="menu-item ${className}" type="button" role="menuitem" data-act="${act}">${icon(name, 'lead')}<span class="grow">${label}</span></button>`
+  // The folder box takes the whole menu: next to every list it would not fit.
+  if (state.editingVault) {
+    return `<div class="popover lists-popover" role="dialog" aria-label="Obsidian vault folder">
+      <div class="menu-form">
+        <label class="menu-label" for="vault-folder">Obsidian vault folder</label>
+        <input id="vault-folder" class="field menu-input" data-input="vault" value="${e(state.vaultFolder)}" placeholder="D:\\Obsidian\\Vault\\To-dos" autocomplete="off" spellcheck="false">
+        <div class="menu-hint">The full path of a folder of its own in your vault. Each list becomes a note there, and Obsidian Sync carries them to your other machines. Leave it empty to stop.</div>
+        <div class="menu-actions">
+          <button class="text-button" type="button" data-act="vault-cancel">Cancel</button>
+          <button class="text-button" type="button" data-act="vault-save">Save</button>
+        </div>
+      </div>
+    </div>`
+  }
+  const vault = `<button class="menu-item" type="button" role="menuitem" data-act="vault-edit" title="${e(state.vaultFolder || 'Keep the lists in an Obsidian vault')}">${icon('folder', 'lead')}<span class="grow menu-two"><span>Obsidian vault…</span><span class="menu-sub truncate">${state.vaultFolder ? e(state.vaultFolder) : 'Off'}</span></span></button>`
   const more = state.listsMore
     ? `<div class="menu-sub-items">
         ${item('export-markdown', 'download', 'Export this list (Markdown)')}
@@ -255,6 +270,8 @@ export function listsPopover(state: UiState): string {
     <div class="menu-rule"></div>
     <button class="menu-item" type="button" role="menuitem" data-act="lists-more" aria-expanded="${state.listsMore}">${icon('download', 'lead')}<span class="grow">Export and import</span>${icon('chevron', `caret${state.listsMore ? ' open' : ''}`)}</button>
     ${more}
+    <div class="menu-rule"></div>
+    ${vault}
   </div>`
 }
 

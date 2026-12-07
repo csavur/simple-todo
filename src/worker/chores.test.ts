@@ -22,12 +22,13 @@ const todo = (id: string, extra: Partial<Todo> = {}): Todo => ({ id, text: `Task
 test('settings fall back to their defaults', () => {
   assert.deepEqual(parseSettings({}), DEFAULT_SETTINGS)
   assert.equal(DEFAULT_SETTINGS.completeOnReport, true)
-  assert.deepEqual(parseSettings({ promptPrefix: 'Do:', completeOnReport: false, archiveAfterDays: 3.9, dueReminders: false, agentSkill: false }), {
+  assert.deepEqual(parseSettings({ promptPrefix: 'Do:', completeOnReport: false, archiveAfterDays: 3.9, dueReminders: false, agentSkill: false, vaultFolder: ' D:\\Vault\\Todo ' }), {
     promptPrefix: 'Do:',
     completeOnReport: false,
     archiveAfterDays: 3,
     dueReminders: false,
-    agentSkill: false
+    agentSkill: false,
+    vaultFolder: 'D:\\Vault\\Todo'
   })
   assert.equal(parseSettings({ archiveAfterDays: -1 }).archiveAfterDays, 14)
 })
