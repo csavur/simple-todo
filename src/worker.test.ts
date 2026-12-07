@@ -567,6 +567,51 @@ test('applies the panel\'s change to the list as it stands, keeping an agent\'s 
   await worker.deactivate()
 })
 
+test('a list stored by 0.1.0 is read whole, and only gains addresses', async () => {
+  // As 0.1.0 stored them: a to-do sent to an agent it took to be "waiting", a done one, an archived
+  // one, one from the inbox, and the setting that ticked a to-do when its agent went idle.
+  const stored = [
+    { id: 'a', text: 'Fix it\n- [ ] step', done: false, createdAt: 1, project: 'web', priority: 'high', tags: ['bug'], due: '2026-01-02', agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2, state: 'waiting', started: true } },
+    // Done today, so the archiving that 0.1.0 already did leaves it where it is.
+    { id: 'b', text: 'Ship it', done: true, doneAt: Date.now(), createdAt: 2, list: 'work', agent: { terminalId: 'term_gone', title: 'Old', sentAt: 2, state: 'done', started: true } },
+    { id: 'c', text: 'Old one', done: true, doneAt: 1, createdAt: 3, archivedAt: 4 },
+    { id: 'd', text: 'From the inbox', done: false, createdAt: 4, origin: 'agent' }
+  ]
+  const idle: OrcaCli = async (args) => {
+    if (args[0] === 'worktree' && args[1] === 'ps') {
+      return { worktrees: [] }
+    }
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      // The agent's terminal is there, but Orca reports no state for it.
+      return { terminals: [{ handle: 'term_a', tabId: 'tab1', leafId: 'leaf1', agentIdentity: 'claude' }] }
+    }
+    return {}
+  }
+  const host = mockHost({ storage: { todos: stored as never }, settings: { autoComplete: true } })
+  const handle = createWorker(idle, quiet)
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  const after = host.data().storage.todos as unknown as Record<string, unknown>[]
+  // Every to-do, every field as it was, plus an address.
+  assert.equal(after.length, stored.length)
+  stored.forEach((todo, index) => {
+    const { ref, agent, ...rest } = after[index] as { ref: string; agent?: Record<string, unknown> }
+    const { agent: oldAgent, ...oldRest } = todo as { agent?: Record<string, unknown> }
+    assert.deepEqual(rest, oldRest)
+    assert.match(ref, /^(WEB|TODO)-\d+$/)
+    if (oldAgent) {
+      assert.equal(agent?.terminalId, oldAgent.terminalId)
+    }
+  })
+  // The guessed "waiting" is now not known, rather than read as waiting on the person; nothing
+  // was ticked by the removed setting; a ticked to-do is left as it was.
+  assert.deepEqual((after[0] as { agent: unknown }).agent, { terminalId: 'term_a', title: 'Fix', sentAt: 2, started: true })
+  assert.equal(after[0].done, false)
+  assert.deepEqual((after[1] as { agent: unknown }).agent, stored[1].agent)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
 test('copies a to-do as an agent gets it, with its address to report on', async () => {
   const host = mockHost({ storage: { todos: [{ id: 'a', ref: 'WEB-3', text: 'Fix it', done: false, createdAt: 1 }] as never }, settings: { promptPrefix: 'Do:' } })
   const worker = await mountWorker(createWorker(cli, quiet), { host })
