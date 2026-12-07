@@ -99,6 +99,33 @@ test('a box ticked in the vault marks the to-do done, and keeps its agent link',
   assert.ok(result.writes[0].text.includes('## Done\n\n- [x] Plan sprint %%id:d created:4 done:1000000 from:agent%%'))
 })
 
+test('a note carries the address and card color, and an edit in the vault keeps them and the agent\'s report', () => {
+  const report = { kind: 'done' as const, text: 'Fixed it', at: 8 }
+  const marked: Todo[] = todos.map((todo) =>
+    todo.id === 'd' ? { ...todo, ref: 'WRK-3', color: 'violet', agent: { ...todo.agent!, report } } : todo
+  )
+  const start = run({ todos: marked })
+  const work = start.writes.find((file) => file.name === 'Work.md')!
+  assert.ok(work.text.includes('- [ ] Plan sprint %%id:d ref:WRK-3 created:4 from:agent color:violet%%'))
+
+  // Retitled and recolored in Obsidian: the text and color are the note's, the rest the plugin's.
+  const edited = edit(start.writes, 'Work.md', (text) => text.replace('Plan sprint', 'Plan the sprint').replace('color:violet', 'color:aqua'))
+  const result = run({ todos: marked, files: edited, base: start.base })
+  const sprint = result.todos.find((todo) => todo.id === 'd')!
+  assert.deepEqual([sprint.text, sprint.ref, sprint.color], ['Plan the sprint', 'WRK-3', 'aqua'])
+  assert.deepEqual(sprint.agent?.report, report)
+  // A color taken out of the note is taken off the card; a malformed one is not read.
+  const plain = run({ todos: marked, files: edit(start.writes, 'Work.md', (text) => text.replace(' color:violet', ' color:red')), base: start.base })
+  assert.equal(plain.todos.find((todo) => todo.id === 'd')!.color, undefined)
+})
+
+test('an address given on another machine comes with its to-do', () => {
+  const { files, base } = first()
+  const typed = edit(files, 'Home.md', (text) => `${text}\n- [ ] From the laptop %%id:far ref:TODO-9 created:7%%\n`)
+  const result = run({ files: typed, base })
+  assert.equal(result.todos.find((todo) => todo.id === 'far')?.ref, 'TODO-9')
+})
+
 test('a line typed in the vault is a new to-do, with its markers read', () => {
   const { files, base } = first()
   const typed = edit(files, 'Work.md', (text) => `${text}Call the bank !urgent #money due:tomorrow\n- [ ] Book flights\n`)

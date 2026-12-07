@@ -445,7 +445,9 @@ function start(
         await orca.storage.set(VAULT_KEY, result.base as never)
       }
       sayOnce(result.notes.join('\n'))
-      return JSON.stringify(result.todos) === JSON.stringify(todos) ? todos : result.todos
+      // A to-do typed in a note gets its address here, as one from the inbox does; the next sync
+      // writes it into the note, for the other machines.
+      return JSON.stringify(result.todos) === JSON.stringify(todos) ? todos : withAddresses(result.todos)
     })
   }
 

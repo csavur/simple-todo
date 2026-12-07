@@ -4,7 +4,7 @@
 //   ---
 //   simple-todo-list: work
 //   ---
-//   - [ ] Fix the login redirect !high @web #bug due:2026-11-20 %%id:mhx1-k3x9a created:1763550000000%%
+//   - [ ] Fix the login redirect !high @web #bug due:2026-11-20 %%id:mhx1-k3x9a ref:WEB-12 created:1763550000000 color:violet%%
 //     Notes under the to-do, indented.
 //
 //   ## Done
@@ -15,14 +15,17 @@
 //   ...
 //
 // The `%%…%%` part is an Obsidian comment, hidden when reading, that keeps what the markers do
-// not: the to-do's id and its times. A line typed without one is a new to-do.
+// not: the to-do's id, its address (which never changes, on any machine), its times and its card
+// color. A line typed without one is a new to-do. What a note cannot hold (the agent a to-do was
+// sent to, and what it reported) stays with the plugin's copy, on its own machine.
 //
 // Both sides can change between two syncs. What was in step at the last sync (the base) says
 // which side changed each to-do and each list: a change on one side is taken to the other, and
 // when both changed, the plugin's side wins. Only notes that carry `simple-todo-list` in their
 // frontmatter are ever read, written or removed. Everything here is pure; the worker does the disk.
 import { parseQuickLine, type ListName } from './transfer.ts'
-import { listOf, priorityOf } from './todos.ts'
+import { isHue, type Hue } from './palette.ts'
+import { listOf, priorityOf, REF } from './todos.ts'
 import { DEFAULT_LIST, type Todo } from './types.ts'
 
 /** The frontmatter key that marks a note as a list, and holds the list's id. */
@@ -71,6 +74,8 @@ export interface VaultSyncResult {
 
 interface Meta {
   id?: string
+  ref?: string
+  color?: Hue
   created?: number
   done?: number
   archived?: number
@@ -114,6 +119,10 @@ function parseMeta(text: string): Meta {
     }
     if (key === 'id' || key === 'from') {
       meta[key] = value
+    } else if (key === 'ref' && REF.test(value)) {
+      meta.ref = value
+    } else if (key === 'color' && isHue(value)) {
+      meta.color = value
     } else if (key === 'created' || key === 'done' || key === 'archived') {
       const time = Number(value)
       if (Number.isFinite(time)) {
@@ -229,10 +238,12 @@ export function renderItem(todo: Todo): string {
   const [first, ...rest] = todo.text.split('\n')
   const meta = [
     `id:${todo.id}`,
+    todo.ref ? `ref:${todo.ref}` : '',
     `created:${todo.createdAt}`,
     todo.doneAt !== undefined ? `done:${todo.doneAt}` : '',
     todo.archivedAt !== undefined ? `archived:${todo.archivedAt}` : '',
-    todo.origin === 'agent' ? 'from:agent' : ''
+    todo.origin === 'agent' ? 'from:agent' : '',
+    todo.color ? `color:${todo.color}` : ''
   ].filter(Boolean)
   const head = [`- [${todo.done ? 'x' : ' '}]`, first.trim(), ...markersOf(todo), `%%${meta.join(' ')}%%`]
     .filter(Boolean)
@@ -280,7 +291,9 @@ function canon(todo: Todo): string {
     todo.doneAt ?? null,
     todo.archivedAt ?? null,
     listOf(todo),
-    todo.origin ?? null
+    todo.origin ?? null,
+    todo.ref ?? null,
+    todo.color ?? null
   ])
 }
 
@@ -305,6 +318,25 @@ function sameText(a: string, b: string): boolean {
 
 /** A to-do as a note's item says it is, keeping what the note cannot hold from the plugin's copy. */
 function fromItem(item: VaultItem, id: string, list: string, previous: Todo | undefined, now: number, today: string): Todo | null {
+  // Every field a note does not hold is kept as the plugin has it: the agent and its report now,
+  // and whatever is added later. The rest is the note's to say.
+  const {
+    id: _id,
+    text: _text,
+    done: _done,
+    createdAt: _createdAt,
+    project: _project,
+    priority: _priority,
+    tags: _tags,
+    due: _due,
+    doneAt: _doneAt,
+    archivedAt: _archivedAt,
+    list: _list,
+    origin: _origin,
+    ref: _ref,
+    color: _color,
+    ...kept
+  } = previous ?? ({} as Partial<Todo>)
   const fields = parseQuickLine(item.first, today)
   const text = [fields.text, item.body].filter(Boolean).join('\n')
   if (!text) {
@@ -315,8 +347,12 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     previous?.project && fields.project === previous.project.replace(/\s+/g, '-') ? previous.project : fields.project
   const doneAt = item.checked ? (item.meta.done ?? previous?.doneAt ?? now) : undefined
   const archivedAt = item.archived ? (item.meta.archived ?? previous?.archivedAt ?? now) : undefined
+  // The address is the note's, as another machine gave it; else the plugin's: it never changes.
+  const ref = item.meta.ref ?? previous?.ref
   return {
+    ...kept,
     id,
+    ...(ref ? { ref } : {}),
     text,
     done: item.checked,
     createdAt: item.meta.created ?? previous?.createdAt ?? now,
@@ -327,8 +363,8 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     ...(doneAt !== undefined ? { doneAt } : {}),
     ...(archivedAt !== undefined ? { archivedAt } : {}),
     ...(list !== DEFAULT_LIST ? { list } : {}),
-    ...(previous?.agent ? { agent: previous.agent } : {}),
-    ...(item.meta.from === 'agent' || previous?.origin === 'agent' ? { origin: 'agent' as const } : {})
+    ...(item.meta.from === 'agent' || previous?.origin === 'agent' ? { origin: 'agent' as const } : {}),
+    ...(item.meta.color ? { color: item.meta.color } : {})
   }
 }
 

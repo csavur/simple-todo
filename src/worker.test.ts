@@ -725,7 +725,8 @@ test('keeps the lists in step with the vault folder set in its settings', async 
   const worker = await mountWorker(handle, { host })
   await handle.look()
   assert.deepEqual([...vault.files.keys()], ['Home.md'])
-  assert.ok(vault.files.get('Home.md')?.includes('- [ ] Write docs !urgent %%id:a created:1%%'))
+  // The note carries the address the to-do has here, for the other machines.
+  assert.ok(vault.files.get('Home.md')?.includes('- [ ] Write docs !urgent %%id:a ref:TODO-1 created:1%%'))
 
   // Ticked on another machine, and a list added there.
   vault.files.set('Home.md', vault.files.get('Home.md')!.replace('- [ ] Write docs', '- [x] Write docs'))
@@ -737,7 +738,10 @@ test('keeps the lists in step with the vault folder set in its settings', async 
   const prefs = host.data().storage.prefs as unknown as { list: string; lists: unknown[] }
   assert.deepEqual(prefs.lists, [{ id: 'default', title: 'Home' }, { id: 'work', title: 'Work' }])
   assert.equal(prefs.list, 'default')
-  assert.match(vault.files.get('Work.md')!, /- \[ \] Plan sprint %%id:\S+ created:\d+%%/)
+  // Typed in a note, it got an address, which the next sync writes into the note.
+  assert.equal((stored.at(-1) as unknown as { ref?: string }).ref, 'TODO-3')
+  await handle.look()
+  assert.match(vault.files.get('Work.md')!, /- \[ \] Plan sprint %%id:\S+ ref:TODO-3 created:\d+%%/)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
