@@ -94,6 +94,47 @@ test('the list menu switches lists, renames and deletes each one, and folds expo
   assert.ok(asking.includes('Delete "Work" and its 1 to-do?'))
   assert.ok(asking.includes('data-act="list-delete-yes" data-value="work"'))
   assert.ok(header(stateOf({ popover: 'lists' }), NOW).includes('class="popover lists-popover"'))
+  // With one list there is nothing to gather.
+  assert.ok(!listsPopover(stateOf()).includes('data-act="list-all"'))
+})
+
+test('All lists shows every list\'s to-dos, labelled, and asks which list a new one goes to', () => {
+  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'work' }
+  const todos: Todo[] = [...seed, { id: 'w', text: 'Work thing', done: false, createdAt: NOW, list: 'work' }]
+  const one = listsPopover(stateOf({ todos, prefs }))
+  assert.ok(one.includes('aria-checked="false" data-act="list-all" data-value=""'))
+  assert.ok(one.includes('<span class="grow truncate">All lists</span><span class="count">4</span>'))
+
+  const all = stateOf({ todos, prefs, allLists: true })
+  const menu = listsPopover(all)
+  assert.ok(menu.includes('aria-checked="true" data-act="list-all"'))
+  assert.ok(menu.includes('aria-checked="false" data-act="list-pick" data-value="work"'))
+  // Each list keeps its own rename and delete; what acts on the list shown waits until one is.
+  assert.ok(menu.includes('data-act="list-delete" title="Delete &quot;Work&quot;"'))
+  const more = listsPopover({ ...all, listsMore: true })
+  for (const act of ['export-markdown', 'import']) {
+    assert.ok(!more.includes(`data-act="${act}"`), act)
+  }
+  assert.ok(more.includes('data-act="export-json"') && more.includes('data-act="list-new"'))
+
+  const top = header(all, NOW)
+  assert.ok(top.includes('<span class="truncate">All lists</span>'))
+  assert.ok(top.includes('4 open'))
+  assert.ok(!top.includes('data-act="title-edit"'))
+
+  const rows = list(all, NOW, KINDS)
+  // Each card says which list it is in, first, and a click opens that list.
+  assert.ok(rows.includes('class="meta-item list-chip" type="button" data-act="list-pick" data-value="work" data-tip="In the list Work: click to open it"'))
+  assert.ok(rows.includes('data-value="default" data-tip="In the list Simple Todo: click to open it"'))
+  assert.ok(!list(stateOf({ todos, prefs }), NOW, KINDS).includes('list-chip'))
+
+  // The form asks which list, with the panel's own picker.
+  const form = composer({ ...all, adding: true })
+  assert.ok(form.includes('data-act="picker-toggle" data-value="list" data-scope="add" aria-haspopup="listbox" aria-expanded="false" aria-label="List: Work"'))
+  const open = composer({ ...all, adding: true, picker: { field: 'list', scope: 'add' } })
+  assert.ok(open.includes('aria-selected="true" data-act="pick-list" data-scope="add" data-value="work"'))
+  assert.ok(open.includes('data-act="pick-list" data-scope="add" data-value="default"'))
+  assert.ok(!composer(stateOf({ todos, prefs, adding: true })).includes('data-value="list"'))
 })
 
 test('the filter lists projects with tasks and every priority, ticked unless hidden', () => {

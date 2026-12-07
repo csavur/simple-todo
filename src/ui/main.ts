@@ -464,7 +464,7 @@ function pickerElements(scope: string, field: string, button = false): HTMLEleme
 }
 
 /** Opens or closes a picker of the task form; an opened one puts the focus on its current choice. */
-function togglePicker(field: 'project' | 'priority', scope: 'add' | 'edit'): void {
+function togglePicker(field: 'project' | 'priority' | 'list', scope: 'add' | 'edit'): void {
   const open = state.picker?.field === field && state.picker.scope === scope
   state.picker = open ? null : { field, scope }
   state.popover = null
@@ -832,6 +832,16 @@ function endRename(keep: boolean): void {
 
 function pickList(id: string): void {
   setPrefs({ list: id })
+  state.allLists = false
+  state.popover = null
+  state.row = null
+  state.confirmClear = false
+  render()
+}
+
+/** Shows every list's to-dos. New ones still go to the list last shown, which the form can change. */
+function showAllLists(): void {
+  state.allLists = true
   state.popover = null
   state.row = null
   state.confirmClear = false
@@ -840,6 +850,7 @@ function pickList(id: string): void {
 
 function newList(): void {
   setPrefs(addList(state.prefs, `l${newId()}`, 'New list'))
+  state.allLists = false
   state.row = null
   // Named straight away: a list called "New list" is not what anyone wants.
   startRename()
@@ -863,7 +874,8 @@ function deleteList(id: string): void {
 
 /** Renames a list in place, in the header: shows it first when it is not the one shown. */
 function renameListAt(id: string): void {
-  if (id !== state.prefs.list) {
+  if (id !== state.prefs.list || state.allLists) {
+    state.allLists = false
     setPrefs({ list: id })
     state.row = null
     state.confirmClear = false
@@ -1039,6 +1051,8 @@ function onAct(act: string, target: HTMLElement): void {
       return renameListAt(value)
     case 'list-pick':
       return pickList(value)
+    case 'list-all':
+      return showAllLists()
     case 'list-new':
       return newList()
     case 'list-delete':
@@ -1259,8 +1273,17 @@ function onAct(act: string, target: HTMLElement): void {
       }
       return
     case 'picker-toggle':
-      if ((value === 'project' || value === 'priority') && (scope === 'add' || scope === 'edit')) {
+      if ((value === 'project' || value === 'priority' || value === 'list') && (scope === 'add' || scope === 'edit')) {
         togglePicker(value, scope)
+      }
+      return
+    case 'pick-list':
+      // Which list a new to-do goes to while every list is shown: the one last shown.
+      if (state.prefs.lists.some((list) => list.id === value)) {
+        state.picker = null
+        setPrefs({ list: value })
+        render(formRegion(scope))
+        pickerElements(scope, 'list', true)[0]?.focus()
       }
       return
     case 'pick-project':
