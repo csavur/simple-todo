@@ -12,19 +12,25 @@ const MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 export type OrcaCli = (args: readonly string[]) => Promise<unknown>
 
 /** The CLI that ships inside the Orca app running this worker; `orca` on the PATH otherwise. */
-export function orcaCliPath(): string {
+export function orcaCliPath(
+  platform: string = process.platform,
+  resources: string | undefined = process.resourcesPath,
+  execPath: string = process.execPath,
+  exists: (path: string) => boolean = existsSync
+): string {
   const candidates: string[] = []
-  const resources = process.resourcesPath
   if (resources) {
-    // Windows ships the launcher as orca.exe. Without it, a bare `orca` resolves to Orca.exe in
-    // the app's own folder, which the worker's environment runs as Node, and it fails.
-    candidates.push(join(resources, 'bin', 'orca'), join(resources, 'bin', 'orca.exe'))
+    // Windows ships the launcher as orca.exe, and it comes first there: a file named `orca` beside
+    // it would be a script Windows cannot run. Without either, a bare `orca` resolves to Orca.exe
+    // in the app's own folder, which the worker's environment runs as Node, and it fails.
+    const names = platform === 'win32' ? ['orca.exe', 'orca'] : ['orca']
+    candidates.push(...names.map((name) => join(resources, 'bin', name)))
   }
-  const app = /^(.*?\.app)\//.exec(process.execPath)?.[1]
+  const app = /^(.*?\.app)\//.exec(execPath)?.[1]
   if (app) {
     candidates.push(join(app, 'Contents', 'Resources', 'bin', 'orca'))
   }
-  return candidates.find((path) => existsSync(path)) ?? 'orca'
+  return candidates.find((path) => exists(path)) ?? 'orca'
 }
 
 /**
