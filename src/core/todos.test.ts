@@ -7,7 +7,6 @@ import {
   dueStatus,
   listOf,
   needsYou,
-  tidyText,
   parseTodos,
   projectsOf,
   sortByPriority,
@@ -84,15 +83,6 @@ test('statusBarOf counts open tasks and flags urgent ones', () => {
     tone: 'danger',
     tooltip: 'Next: Task b'
   })
-})
-
-test('a to-do\'s text loses the empty list items it ended with, and nothing else', () => {
-  assert.equal(tidyText('# Hello\n- Test\n-'), '# Hello\n- Test')
-  assert.equal(tidyText('Steps\n1. one\n2.\n- [ ] \n'), 'Steps\n1. one')
-  assert.equal(tidyText('  Plain  \n'), 'Plain')
-  // A line of its own that is only a dash is kept when it is all there is.
-  assert.equal(tidyText('-'), '-')
-  assert.equal(tidyText('A\n- [x] done\nB'), 'A\n- [x] done\nB')
 })
 
 test('keeps a card color from the palette, and drops any other', () => {

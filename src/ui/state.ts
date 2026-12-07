@@ -2,7 +2,6 @@
 // form stands for. No DOM and no Orca here, so every rule is unit-tested in Node.
 import {
   cleanTags,
-  tidyText,
   daysBetween,
   agentStatus,
   listOf,
@@ -223,7 +222,7 @@ export function fieldsOf(form: TaskForm): FormFields {
   const project = (form.custom ? form.customProject : form.project).trim()
   const tags = cleanTags(form.tags.split(/[\s,]+/))
   return {
-    text: tidyText(form.text),
+    text: form.text.trim(),
     ...(project ? { project } : {}),
     ...(form.priority !== 'none' ? { priority: form.priority } : {}),
     ...(tags.length > 0 ? { tags } : {}),

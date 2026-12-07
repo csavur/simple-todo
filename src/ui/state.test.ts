@@ -151,10 +151,6 @@ test('counts open, done, urgent, overdue and archived to-dos', () => {
   assert.deepEqual(countsOf(more, TODAY), { open: 4, done: 1, urgent: 1, overdue: 1, archived: 1 })
 })
 
-test('a to-do saved from the form loses an empty bullet left at its end', () => {
-  assert.equal(fieldsOf({ ...EMPTY_FORM, text: '# Hello\n- Test\n- ' }).text, '# Hello\n- Test')
-})
-
 test('counts a list\'s progress by what each to-do waits for', () => {
   const link = { terminalId: 't1', title: 'Fix', sentAt: 1, started: true }
   const todos: Todo[] = [

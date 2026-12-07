@@ -146,18 +146,6 @@ function parseAgent(value: unknown): AgentLink | undefined {
   }
 }
 
-/** A list item with nothing in it: what Enter in a list leaves when nothing is typed after it. */
-const EMPTY_ITEM = /^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?\s*$/
-
-/** A to-do's text as stored: trimmed, without the empty list items it ended with. */
-export function tidyText(text: string): string {
-  const lines = text.trim().split('\n')
-  while (lines.length > 1 && EMPTY_ITEM.test(lines[lines.length - 1])) {
-    lines.pop()
-  }
-  return lines.join('\n').trimEnd()
-}
-
 /** Tags as stored: no `#`, no blanks, no repeats, in the order given. */
 export function cleanTags(tags: readonly unknown[]): string[] {
   const seen = new Set<string>()

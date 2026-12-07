@@ -31,7 +31,7 @@
 // frontmatter are ever read, written or removed. Everything here is pure; the worker does the disk.
 import { parseQuickLine, type ListName } from './transfer.ts'
 import { isHue, type Hue } from './palette.ts'
-import { dayOf, listOf, priorityOf, REF, tidyText } from './todos.ts'
+import { dayOf, listOf, priorityOf, REF } from './todos.ts'
 import { DEFAULT_LIST, type Priority, type Todo } from './types.ts'
 
 /** The frontmatter key that marks a note as a list, and holds the list's id. */
@@ -240,9 +240,6 @@ function indent(text: string): string {
     .join('\n')
 }
 
-/** A heading's `#`s at the start of a to-do's first line. */
-const HEADING_MARK = /^#{1,6}\s+/
-
 /** The Tasks plugin's priority signs, as they map to the plugin's priorities. */
 const PRIORITY_SIGNS: Record<Exclude<Priority, 'none'>, string> = { urgent: '🔺', high: '⏫', medium: '🔼', low: '🔽' }
 const SIGN_PRIORITIES: Record<string, Priority> = { '🔺': 'urgent', '⏫': 'high', '🔼': 'medium', '🔽': 'low', '⏬': 'low' }
@@ -266,9 +263,7 @@ function fieldsOf(todo: Todo): string[] {
 
 /** One to-do as a list item: its first line, the hidden part and its fields, the rest indented under it. */
 export function renderItem(todo: Todo): string {
-  const [heading, ...rest] = todo.text.split('\n')
-  // A title written as a heading reads as any other task's: the panel keeps its #, restored on reading.
-  const first = heading.replace(HEADING_MARK, '')
+  const [first, ...rest] = todo.text.split('\n')
   const meta = [
     todo.ref ?? '',
     `id:${todo.id}`,
@@ -412,10 +407,7 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     ...kept
   } = previous ?? ({} as Partial<Todo>)
   const fields = parseLine(item.first, today)
-  // The note leaves out the #s of a title written as a heading; the plugin's copy has them back.
-  const mark = HEADING_MARK.exec(previous?.text.split('\n')[0] ?? '')
-  const title = mark && fields.text && !HEADING_MARK.test(fields.text) ? `${mark[0]}${fields.text}` : fields.text
-  const text = tidyText([title, item.body].filter(Boolean).join('\n'))
+  const text = [fields.text, item.body].filter(Boolean).join('\n')
   if (!text) {
     return null
   }

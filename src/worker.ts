@@ -4,7 +4,7 @@
 // Workspaces of this Orca go through the plugin host API. Paired Orca servers, and the list of
 // running agents beyond the focused workspace, are only reachable through the `orca` CLI.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { dayOf, parseTodos, statusBarOf, summaryOf, tidyText, titleOf } from './core/todos.ts'
+import { dayOf, parseTodos, statusBarOf, summaryOf, titleOf } from './core/todos.ts'
 import { homedir } from 'node:os'
 import { skillText } from './core/skill.ts'
 import { applyChange, parseChange } from './core/listChange.ts'
@@ -239,17 +239,8 @@ function start(
     return given.todos
   }
 
-  /** The list without the empty bullets to-dos ended with: saved before they were dropped on saving. */
-  function tidied(todos: readonly Todo[]): readonly Todo[] {
-    const next = todos.map((todo) => {
-      const text = tidyText(todo.text)
-      return text === todo.text ? todo : { ...todo, text }
-    })
-    return next.some((todo, index) => todo !== todos[index]) ? next : todos
-  }
-
-  // To-dos kept from before get their addresses, and lose an empty bullet they ended with.
-  void changeTodos((todos) => withAddresses(tidied(todos))).catch((error: unknown) => orca.log(`addresses failed: ${messageOf(error)}`))
+  // To-dos kept from before addresses get theirs.
+  void changeTodos(withAddresses).catch((error: unknown) => orca.log(`addresses failed: ${messageOf(error)}`))
 
   // --- quick add ---------------------------------------------------------------------------
 

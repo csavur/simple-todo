@@ -767,16 +767,6 @@ test('a preference the panel changes is stored over the lists the vault changed 
   await worker.deactivate()
 })
 
-test('to-dos saved with an empty last bullet lose it when the worker starts', async () => {
-  const stored = [{ id: 'a', text: '# Hello\n- Test\n-', done: false, createdAt: 1 }]
-  const host = mockHost({ storage: { todos: stored as never } })
-  const worker = await mountWorker(createWorker(cli, quiet), { host })
-  await settle()
-  await settle()
-  assert.equal((host.data().storage.todos as unknown as { text: string }[])[0].text, '# Hello\n- Test')
-  await worker.deactivate()
-})
-
 test('writes the Obsidian snippet only for a vault folder that is set and in a vault', async () => {
   const written: string[] = []
   const style = async (folder: string) => {

@@ -2,7 +2,7 @@
 // away, follow the agents to-dos were sent to, and take in what agents left in the inbox. Each
 // is a pure function over the list here; src/worker.ts runs them on a timer and stores the result.
 import { parseChecklist } from '../core/transfer.ts'
-import { tidyText, titleOf, withDone } from '../core/todos.ts'
+import { titleOf, withDone } from '../core/todos.ts'
 import { findTodo } from '../core/refs.ts'
 import { DEFAULT_LIST, type AgentOutcome, type AgentState, type ReportKind, type Todo } from '../core/types.ts'
 
@@ -308,7 +308,6 @@ export function applyReports(
 export function inboxTodos(source: string, list: string, newId: () => string, now: number, today: string): Todo[] {
   return parseChecklist(source, today).map((todo, index) => ({
     ...todo,
-    text: tidyText(todo.text),
     id: newId(),
     createdAt: now + index,
     ...(todo.done ? { doneAt: now } : {}),
