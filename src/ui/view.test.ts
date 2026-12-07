@@ -72,19 +72,27 @@ test('the title is the name of the list shown, and becomes a text box while rena
   assert.ok(!renaming.includes('data-act="lists-toggle"'))
 })
 
-test('the list menu switches lists and holds export, import and delete', () => {
-  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'work' }
+test('the list menu switches lists, renames and deletes each one, and folds export and import', () => {
+  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'default' }
   const todos: Todo[] = [...seed, { id: 'w', text: 'Work thing', done: false, createdAt: NOW, list: 'work' }]
   const html = listsPopover(stateOf({ todos, prefs }))
-  assert.ok(html.includes('aria-checked="true" data-act="list-pick" data-value="work"'))
+  assert.ok(html.includes('aria-checked="true" data-act="list-pick" data-value="default"'))
   assert.ok(html.includes('<span class="grow truncate">Simple Todo</span><span class="count">3</span>'))
   assert.ok(html.includes('<span class="grow truncate">Work</span><span class="count">1</span>'))
-  for (const act of ['list-new', 'title-edit', 'export-markdown', 'export-json', 'import', 'copy-inbox', 'list-delete']) {
-    assert.ok(html.includes(`data-act="${act}"`), act)
+  // Any list can be renamed or deleted from the menu, not only the one shown; never the first list.
+  assert.ok(html.includes('data-act="list-rename" title="Rename &quot;Work&quot;" aria-label="Rename &quot;Work&quot;" data-value="work"'))
+  assert.ok(html.includes('data-act="list-delete" title="Delete &quot;Work&quot;" aria-label="Delete &quot;Work&quot;" data-value="work"'))
+  assert.ok(html.includes('data-value="default"') && !html.includes('data-act="list-delete" title="Delete &quot;Simple Todo&quot;"'))
+  // Export and import are folded into one item.
+  assert.ok(html.includes('data-act="lists-more" aria-expanded="false"') && !html.includes('data-act="export-json"'))
+  const more = listsPopover(stateOf({ todos, prefs, listsMore: true }))
+  for (const act of ['export-markdown', 'export-json', 'import', 'copy-inbox']) {
+    assert.ok(more.includes(`data-act="${act}"`), act)
   }
-  assert.ok(listsPopover(stateOf({ todos, prefs, confirmList: true })).includes('data-act="list-delete-yes"'))
-  // The first list cannot be deleted.
-  assert.ok(!listsPopover(stateOf()).includes('list-delete'))
+  // Deleting asks first, saying how many to-dos go with the list.
+  const asking = listsPopover(stateOf({ todos, prefs, confirmList: 'work' }))
+  assert.ok(asking.includes('Delete "Work" and its 1 to-do?'))
+  assert.ok(asking.includes('data-act="list-delete-yes" data-value="work"'))
   assert.ok(header(stateOf({ popover: 'lists' }), NOW).includes('class="popover lists-popover"'))
 })
 
