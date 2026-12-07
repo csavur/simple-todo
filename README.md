@@ -40,9 +40,15 @@ Open the list menu (the list's name at the top of the panel), choose **Obsidian 
 Every few seconds the plugin brings the folder and the panel into step:
 
 - Each list is one note, named after the list. Renaming the note renames the list, and the other way round.
-- Each to-do is a checklist line with the same markers agents use (`!high @project #tag due:2026-01-31`), and its notes are indented under it. Open to-dos come first, then `## Done` and `## Archived`.
-- A trailing `%%id:… created:…%%` keeps the to-do's id and times. Obsidian hides it in reading view; leave it alone when you edit a line.
-- In Obsidian you can tick a box, change a line, delete a line, or move one to another list's note. Type a new line (with or without `- [ ]`) to add a to-do; it gets its id on the next sync.
+- Each to-do is a checklist line written the way Obsidian's [Tasks](https://publish.obsidian.md/tasks/) plugin writes one, and its notes are indented under it. Open to-dos come first, then `## Done` and `## Archived`:
+
+  ```
+  - [ ] Fix the login redirect %%WEB-12 id:…%% #bug #project/web-app ⏫ 📅 2026-12-09
+  ```
+
+  Tags are `#tags`, the project is a `#project/…` tag, the priority is 🔺 (urgent), ⏫ (high), 🔼 (medium) or 🔽 (low), and 📅 and ✅ are the due and done days. With the Tasks plugin, its queries find them.
+- The `%%…%%` after the text keeps the to-do's address (`WEB-12`), id, exact times and card color. Obsidian hides it when reading; leave it alone when you edit a line.
+- In Obsidian you can tick a box, change a line, delete a line, or move one to another list's note. Type a new line (with or without `- [ ]`) to add a to-do, with the fields above or the markers agents use (`!high @project #tag due:2026-01-31`); it gets its address on the next sync.
 - A to-do changed in both places between two syncs keeps the panel's version, and the plugin log says so.
 - The agent a to-do was sent to stays with the machine that sent it.
 

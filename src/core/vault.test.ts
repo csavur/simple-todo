@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './types.ts'
-import { parseNote, renderItem, renderNote, safeName, syncVault, type VaultBase, type VaultFile, type VaultSyncInput } from './vault.ts'
+import { dayOf } from './todos.ts'
+import { parseLine, parseNote, renderItem, renderNote, safeName, syncVault, type VaultBase, type VaultFile, type VaultSyncInput } from './vault.ts'
 
 const TODAY = '2026-03-04'
 const NOW = 1_000_000
@@ -53,16 +54,17 @@ test('a first sync writes one note per list, open then done then archived', () =
       'simple-todo-list: default',
       '---',
       '',
-      '- [ ] Fix login !high @web-app #bug due:2026-03-05 %%id:a created:1%%',
+      // As the Tasks plugin writes a task: text, hidden part, tags, priority, days.
+      '- [ ] Fix login %%id:a created:1%% #bug #project/web-app ⏫ 📅 2026-03-05',
       '    details here',
       '',
       '## Done',
       '',
-      '- [x] Buy milk %%id:b created:2 done:3%%',
+      `- [x] Buy milk %%id:b created:2 done:3%% ✅ ${dayOf(3)}`,
       '',
       '## Archived',
       '',
-      '- [x] Old %%id:c created:3 done:4 archived:5%%',
+      `- [x] Old %%id:c created:3 done:4 archived:5%% ✅ ${dayOf(4)}`,
       ''
     ].join('\n')
   )
@@ -106,7 +108,7 @@ test('a note carries the address and card color, and an edit in the vault keeps 
   )
   const start = run({ todos: marked })
   const work = start.writes.find((file) => file.name === 'Work.md')!
-  assert.ok(work.text.includes('- [ ] Plan sprint %%id:d ref:WRK-3 created:4 from:agent color:violet%%'))
+  assert.ok(work.text.includes('- [ ] Plan sprint %%WRK-3 id:d created:4 from:agent color:violet%%'))
 
   // Retitled and recolored in Obsidian: the text and color are the note's, the rest the plugin's.
   const edited = edit(start.writes, 'Work.md', (text) => text.replace('Plan sprint', 'Plan the sprint').replace('color:violet', 'color:aqua'))
@@ -126,6 +128,77 @@ test('an address given on another machine comes with its to-do', () => {
   assert.equal(result.todos.find((todo) => todo.id === 'far')?.ref, 'TODO-9')
 })
 
+test('reads a line as the Tasks plugin writes it, and the plugin\'s own markers too', () => {
+  assert.deepEqual(parseLine('Pay rent #home ⏫ 📅 2026-03-10 #project/flat ✅ 2026-03-09 ➕ 2026-03-01', TODAY), {
+    text: 'Pay rent',
+    tags: ['home'],
+    priority: 'high',
+    due: '2026-03-10',
+    project: 'flat',
+    doneDay: '2026-03-09',
+    createdDay: '2026-03-01'
+  })
+  // Lowest is low; a sign with Obsidian's variation selector reads the same.
+  assert.equal(parseLine('Sweep ⏬', TODAY).priority, 'low')
+  assert.equal(parseLine('Sweep 🔼\uFE0F', TODAY).priority, 'medium')
+  // Typed the plugin's way.
+  assert.deepEqual(parseLine('Call the bank !urgent @money due:2026-03-05', TODAY), {
+    text: 'Call the bank',
+    priority: 'urgent',
+    project: 'money',
+    due: '2026-03-05'
+  })
+})
+
+test('a to-do typed in Obsidian with the Tasks plugin\'s fields becomes one, read whole', () => {
+  const { files, base } = first()
+  const typed = edit(files, 'Home.md', (text) => text.replace('## Done', '- [ ] Pay rent #home 🔺 📅 2026-03-10 #project/web-app\n\n## Done'))
+  const result = run({ files: typed, base })
+  const rent = result.todos.find((todo) => todo.text === 'Pay rent')
+  // The project's tag is how "web app" is written: still the same project.
+  assert.deepEqual(rent && { priority: rent.priority, due: rent.due, tags: rent.tags, project: rent.project }, {
+    priority: 'urgent',
+    due: '2026-03-10',
+    tags: ['home'],
+    project: 'web-app'
+  })
+  const fixed = result.todos.find((todo) => todo.id === 'a')
+  assert.equal(fixed?.project, 'web app')
+})
+
+test('a note in the first format is read, and rewritten in the new one without being taken for an edit', () => {
+  const { base } = first()
+  const old = [
+    '---',
+    'simple-todo-list: default',
+    '---',
+    '',
+    '- [ ] Fix login !high @web-app #bug due:2026-03-05 %%id:a created:1%%',
+    '    details here',
+    '',
+    '## Done',
+    '',
+    '- [x] Buy milk %%id:b created:2 done:3%%',
+    '',
+    '## Archived',
+    '',
+    '- [x] Old %%id:c created:3 done:4 archived:5%%',
+    ''
+  ].join('\n')
+  // The base as the first format left it: the note as written then.
+  const was = { ...base, lists: { ...base.lists, default: { ...base.lists.default, text: old } } }
+  const result = run({ files: [{ name: 'Home.md', text: old }, ...first().files.slice(1)], base: was })
+  assert.deepEqual(result.todos, todos)
+  assert.ok(result.writes.some((file) => file.name === 'Home.md' && file.text.includes('- [ ] Fix login %%id:a created:1%% #bug #project/web-app ⏫ 📅 2026-03-05')))
+})
+
+test('a comment of the person\'s own, naming no to-do, stays part of the text', () => {
+  const { files, base } = first()
+  const typed = edit(files, 'Home.md', (text) => text.replace('## Done', '- [ ] Ask about %%the thing%% later\n\n## Done'))
+  const result = run({ files: typed, base })
+  assert.ok(result.todos.some((todo) => todo.text === 'Ask about %%the thing%% later'))
+})
+
 test('a line typed in the vault is a new to-do, with its markers read', () => {
   const { files, base } = first()
   const typed = edit(files, 'Work.md', (text) => `${text}Call the bank !urgent #money due:tomorrow\n- [ ] Book flights\n`)
@@ -138,7 +211,7 @@ test('a line typed in the vault is a new to-do, with its markers read', () => {
       ['new2', 'Book flights', undefined, undefined, undefined, 'work', NOW + 1]
     ]
   )
-  assert.ok(result.writes[0].text.includes('- [ ] Call the bank !urgent #money due:2026-03-05 %%id:new1 created:1000000%%'))
+  assert.ok(result.writes[0].text.includes('- [ ] Call the bank %%id:new1 created:1000000%% #money 🔺 📅 2026-03-05'))
 })
 
 test('a change in the plugin rewrites the note; a line removed in the vault removes the to-do', () => {
