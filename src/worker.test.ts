@@ -746,6 +746,27 @@ test('keeps the lists in step with the vault folder set in its settings', async 
   await worker.deactivate()
 })
 
+test('a preference the panel changes is stored over the lists the vault changed meanwhile', async () => {
+  const vault = fakeVault()
+  const host = mockHost({
+    storage: { todos, prefs: { list: 'default', lists: [{ id: 'default', title: 'Home' }], view: 'open' } },
+    settings: { vaultFolder: '/vault/Todo' }
+  })
+  const handle = createWorker(cli, { inbox: fakeInbox(), timers: false, vaultDisk: () => vault.disk })
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  // A list added on another machine comes in...
+  vault.files.set('Work.md', '---\nsimple-todo-list: work\n---\n\n- [ ] Plan sprint\n')
+  await handle.look()
+  // ...while the panel, which had not heard of it yet, changes its view.
+  assert.deepEqual(await worker.request('prefs.change', { patch: { view: 'done' } }), { ok: true })
+  const prefs = host.data().storage.prefs as unknown as { view: string; lists: { id: string }[] }
+  assert.equal(prefs.view, 'done')
+  assert.deepEqual(prefs.lists.map((list) => list.id), ['default', 'work'])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
 test('a vault folder that is not there is not synced', async () => {
   const vault = fakeVault(false)
   const host = mockHost({ storage: { todos }, settings: { vaultFolder: '/vault/Todo' } })

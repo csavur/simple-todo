@@ -202,6 +202,30 @@ function start(
     return run
   }
 
+  /** Changes the stored preferences, in the same queue as the list: the panel's changes and the
+   *  vault's lists are applied one after the other, each to what the other left. */
+  function changePrefs(change: (prefs: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
+    const run = queue.then(async () => {
+      const stored = await orca.storage.get(PREFS_KEY)
+      const before = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {}
+      const after = change(before)
+      if (JSON.stringify(after) !== JSON.stringify(before)) {
+        await orca.storage.set(PREFS_KEY, after as never)
+      }
+    })
+    queue = run.catch(() => undefined)
+    return run
+  }
+
+  // The panel's changed preferences, by field, over what is stored.
+  orca.panels.handle('prefs.change', ({ patch }) =>
+    attempt(async () => {
+      const fields = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {}
+      await changePrefs((prefs) => ({ ...prefs, ...fields }))
+      return {}
+    })
+  )
+
   /** The list with an address on every to-do. The series are stored first: should the list then
    *  fail to store, a number is skipped, never given twice. */
   async function withAddresses(todos: readonly Todo[]): Promise<readonly Todo[]> {
@@ -436,6 +460,8 @@ function start(
       if (result.writes.length + result.deletes.length > 0) {
         orca.log(`vault: wrote ${result.writes.length} note(s), removed ${result.deletes.length}`)
       }
+      // Only the lists change, here in the queue the panel's preference changes also go through,
+      // so the preferences read above are still the stored ones.
       if (JSON.stringify(result.lists) !== JSON.stringify(prefs.lists)) {
         const raw = storedPrefs && typeof storedPrefs === 'object' ? storedPrefs : {}
         const list = result.lists.some((item) => item.id === prefs.list) ? prefs.list : result.lists[0].id
