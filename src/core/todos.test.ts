@@ -6,6 +6,7 @@ import {
   dueLabel,
   dueStatus,
   listOf,
+  needsYou,
   parseTodos,
   projectsOf,
   sortByPriority,
@@ -82,6 +83,40 @@ test('statusBarOf counts open tasks and flags urgent ones', () => {
     tone: 'danger',
     tooltip: 'Next: Task b'
   })
+})
+
+test('keeps a card color from the palette, and drops any other', () => {
+  const parsed = parseTodos([
+    { id: 'a', text: 'A', done: false, createdAt: 1, color: 'violet' },
+    { id: 'b', text: 'B', done: false, createdAt: 1, color: 'red' }
+  ])
+  assert.deepEqual(parsed.map((t) => t.color), ['violet', undefined])
+})
+
+test('a to-do needs the person when its agent asks, is stuck, failed, or stopped without a report', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: 1, started: true }
+  assert.equal(needsYou(todo('a')), false)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'working' } })), false)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'blocked' } })), true)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'waiting' } })), true)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done' } })), true)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', outcome: 'failure' } })), true)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', report: { kind: 'stuck', text: 'key?', at: 1 } } })), true)
+  // Stopped by the person, finished with a report, ticked or put away: nothing to do.
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', outcome: 'interruption' } })), false)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', report: { kind: 'done', text: 'ok', at: 1 } } })), false)
+  assert.equal(needsYou(todo('a', { done: true, agent: { ...link, state: 'blocked' } })), false)
+  assert.equal(needsYou(todo('a', { archivedAt: 1, agent: { ...link, state: 'blocked' } })), false)
+
+  // The status bar counts them, in a warning tone, and names the first.
+  assert.deepEqual(statusBarOf([todo('a'), todo('b', { agent: { ...link, state: 'blocked' } })]), {
+    visible: true,
+    text: '2 to-dos, 1 needs you',
+    tone: 'warning',
+    tooltip: 'Needs you: Task b'
+  })
+  const two = [todo('b', { agent: { ...link, state: 'blocked' } }), todo('c', { priority: 'urgent', agent: { ...link, state: 'done' } })]
+  assert.deepEqual(statusBarOf(two), { visible: true, text: '2 to-dos, 2 need you, 1 urgent', tone: 'danger', tooltip: 'Needs you: Task c' })
 })
 
 test('summaryOf lists open tasks, most pressing first', () => {

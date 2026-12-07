@@ -3,13 +3,16 @@
 import {
   cleanTags,
   daysBetween,
+  agentStatus,
   listOf,
+  needsYou,
   priorityOf,
   projectsOf,
   sortByPriority,
   tagsOf,
   withDone
 } from '../core/todos.ts'
+import { parseProjectColors, type ProjectColors } from '../core/projectColors.ts'
 import { DEFAULT_LIST, PRIORITIES, type Priority, type Todo } from '../core/types.ts'
 import type { AgentOption, OrcaProject, OrcaWorkspace, WorkspaceRef } from '../protocol.ts'
 
@@ -33,6 +36,8 @@ export const NO_PROJECT = ''
 
 /** What the person chose and expects to find again after a restart. */
 export const DEFAULT_TITLE = 'Simple Todo'
+/** The name of the view of every list's to-dos. It is not a list: nothing is stored in it. */
+export const ALL_LISTS_TITLE = 'All lists'
 export const MAX_TITLE_LENGTH = 40
 
 /** A title as stored: trimmed, within the limit, and never empty. */
@@ -75,6 +80,8 @@ export interface Prefs {
   due: DueFilter
   /** The agent last launched, offered first next time. */
   agentKind: string
+  /** Each project's color, given as it first gets to-dos (see core/projectColors.ts). */
+  projectColors: ProjectColors
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -86,7 +93,8 @@ export const DEFAULT_PREFS: Prefs = {
   hiddenPriorities: [],
   tags: [],
   due: 'any',
-  agentKind: 'claude'
+  agentKind: 'claude',
+  projectColors: {}
 }
 
 function strings(value: unknown): string[] {
@@ -127,7 +135,8 @@ export function parsePrefs(stored: unknown): Prefs {
     ),
     tags: strings(raw.tags),
     due: DUE_FILTERS.includes(raw.due as DueFilter) ? (raw.due as DueFilter) : DEFAULT_PREFS.due,
-    agentKind: typeof raw.agentKind === 'string' && raw.agentKind ? raw.agentKind : DEFAULT_PREFS.agentKind
+    agentKind: typeof raw.agentKind === 'string' && raw.agentKind ? raw.agentKind : DEFAULT_PREFS.agentKind,
+    projectColors: parseProjectColors(raw.projectColors)
   }
 }
 
@@ -281,7 +290,7 @@ export const NEW_AGENT = 'new'
 export interface SendState {
   /** null while the worker is asked. */
   agents: AgentOption[] | null
-  /** NEW_AGENT or an `agentKey`. */
+  /** Where it was last sent, while that is under way: NEW_AGENT or an `agentKey`. */
   target: string
   /** The `workspaceKey` of where a new agent starts; empty when there is none to offer. */
   workspace: string
@@ -290,7 +299,7 @@ export interface SendState {
 
 /** What is open under one task. One task at a time, and one thing under it. */
 export type RowAction =
-  | { kind: 'menu' | 'delete' | 'jump' | 'move'; id: string }
+  | { kind: 'menu' | 'delete' | 'jump' | 'move' | 'color' | 'card-color'; id: string }
   | { kind: 'edit'; id: string; form: TaskForm }
   | { kind: 'send'; id: string; send: SendState }
 
@@ -306,10 +315,15 @@ export interface UiState {
   todos: Todo[]
   prefs: Prefs
   search: string
+  /** Whether every list's to-dos are shown. New to-dos still go to `prefs.list`. Not saved, so
+   *  the panel always opens on a list. */
+  allLists: boolean
   /** Whether the list's title is being renamed in place. */
   renaming: boolean
-  /** Whether the list menu shows the choice of the list's default project. */
-  pickingListProject: boolean
+  /** The Obsidian vault folder setting; empty when the lists stay on this machine. */
+  vaultFolder: string
+  /** Whether the list menu shows the box to set the vault folder. */
+  editingVault: boolean
   /** Whether the search box is showing; the header's search icon opens it. */
   searching: boolean
   /** Orca's projects, here and on paired servers. */
@@ -319,9 +333,15 @@ export interface UiState {
   draft: TaskForm
   row: RowAction | null
   popover: 'filter' | 'sort' | 'view' | 'lists' | null
+  /** The task form's picker that is open: its field, in the new-task form or the editor. */
+  picker: { field: 'project' | 'priority' | 'list'; scope: 'add' | 'edit' } | null
   confirmClear: boolean
-  /** Whether the list menu is asking before deleting the list. */
-  confirmList: boolean
+  /** The list the list menu is asking about before deleting it. */
+  confirmList: string | null
+  /** Whether the list menu shows its export and import items. */
+  listsMore: boolean
+  /** The list whose default project the list menu is showing the choice of. */
+  pickingListProject: string | null
   /** Long to-dos shown in full. */
   expanded: string[]
   toast: Toast | null
@@ -332,16 +352,21 @@ export function initialState(): UiState {
     todos: [],
     prefs: DEFAULT_PREFS,
     search: '',
+    allLists: false,
     renaming: false,
-    pickingListProject: false,
+    vaultFolder: '',
+    editingVault: false,
     searching: false,
     projects: [],
     adding: false,
     draft: EMPTY_FORM,
     row: null,
     popover: null,
+    picker: null,
     confirmClear: false,
-    confirmList: false,
+    confirmList: null,
+    listsMore: false,
+    pickingListProject: null,
     expanded: [],
     toast: null
   }
@@ -427,9 +452,17 @@ export interface Counts {
   archived: number
 }
 
-/** The to-dos of the list being shown. */
-export function listTodos(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
-  return state.todos.filter((todo) => listOf(todo) === state.prefs.list)
+/** What decides which to-dos are shown: the list, or every list. */
+type Shown = Pick<UiState, 'todos' | 'prefs'> & Partial<Pick<UiState, 'allLists'>>
+
+/** The to-dos of the list being shown, or of every list. */
+export function listTodos(state: Shown): Todo[] {
+  return state.allLists ? [...state.todos] : state.todos.filter((todo) => listOf(todo) === state.prefs.list)
+}
+
+/** The title of what is shown: the list's, or ALL_LISTS_TITLE. */
+export function shownTitle(state: Shown): string {
+  return state.allLists ? ALL_LISTS_TITLE : currentList(state.prefs).title
 }
 
 export function countsOf(todos: readonly Todo[], today: string): Counts {
@@ -442,6 +475,38 @@ export function countsOf(todos: readonly Todo[], today: string): Counts {
     overdue: open.filter((todo) => todo.due !== undefined && todo.due < today).length,
     archived: todos.length - live.length
   }
+}
+
+/** How a list stands, by what each of its to-dos (archived ones aside) is waiting for. */
+export interface Progress {
+  done: number
+  /** Open, with its agent at work on it. */
+  working: number
+  /** Open, with its agent waiting on the person (see `needsYou`). */
+  needsYou: number
+  /** Open, with no agent on it or one that is idle. */
+  open: number
+  total: number
+}
+
+export function progressOf(todos: readonly Todo[]): Progress {
+  const progress: Progress = { done: 0, working: 0, needsYou: 0, open: 0, total: 0 }
+  for (const todo of todos) {
+    if (todo.archivedAt !== undefined) {
+      continue
+    }
+    progress.total++
+    if (todo.done) {
+      progress.done++
+    } else if (needsYou(todo)) {
+      progress.needsYou++
+    } else if (agentStatus(todo)?.tone === 'working') {
+      progress.working++
+    } else {
+      progress.open++
+    }
+  }
+  return progress
 }
 
 /** Every name a task can be tagged with: Orca's projects plus names typed by hand. */
@@ -458,7 +523,7 @@ export function filterProjects(todos: readonly Todo[]): string[] {
 }
 
 /** Whether a filter hides anything that exists. A hidden project or tag with no tasks left hides nothing. */
-export function isFiltered(state: Pick<UiState, 'todos' | 'prefs'>): boolean {
+export function isFiltered(state: Shown): boolean {
   const todos = listTodos(state)
   const projects = filterProjects(todos)
   const tags = tagsOf(todos).map((tag) => tag.toLowerCase())
@@ -475,6 +540,7 @@ function matchesSearch(todo: Todo, query: string): boolean {
   return (
     !needle ||
     todo.text.toLowerCase().includes(needle) ||
+    (todo.ref ?? '').toLowerCase() === needle ||
     (todo.project ?? '').toLowerCase().includes(needle) ||
     (todo.tags ?? []).some((tag) => tag.toLowerCase().includes(needle))
   )
@@ -511,7 +577,7 @@ function sorted(todos: readonly Todo[], sort: Sort): Todo[] {
 }
 
 /** The tasks of the current list and tab, before the filter and search apply. */
-export function inView(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
+export function inView(state: Shown): Todo[] {
   const { view } = state.prefs
   return listTodos(state).filter((todo) => {
     if (view === 'archived') {
@@ -525,7 +591,7 @@ export function inView(state: Pick<UiState, 'todos' | 'prefs'>): Todo[] {
 }
 
 /** The tasks listed, in order. Done tasks follow the open ones. */
-export function visibleTodos(state: Pick<UiState, 'todos' | 'prefs' | 'search'>, today: string): Todo[] {
+export function visibleTodos(state: Shown & Pick<UiState, 'search'>, today: string): Todo[] {
   const { prefs } = state
   const tags = prefs.tags.map((tag) => tag.toLowerCase())
   const known = tagsOf(listTodos(state)).map((tag) => tag.toLowerCase())
@@ -539,8 +605,10 @@ export function visibleTodos(state: Pick<UiState, 'todos' | 'prefs' | 'search'>,
       matchesDue(todo, prefs.due, today) &&
       matchesSearch(todo, state.search)
   )
+  // To-dos whose agent waits on the person come first: they are what to look at now.
   return [
-    ...sorted(kept.filter((todo) => !todo.done), prefs.sort),
+    ...sorted(kept.filter(needsYou), prefs.sort),
+    ...sorted(kept.filter((todo) => !todo.done && !needsYou(todo)), prefs.sort),
     ...sorted(kept.filter((todo) => todo.done), prefs.sort)
   ]
 }
@@ -657,23 +725,30 @@ export function agentPlace(projects: readonly OrcaProject[], agent: AgentOption)
   return [agent.agent, where, agent.environment?.name].filter(Boolean).join(' · ')
 }
 
-/** Agents already working in the task's project first: they are the likeliest target. */
+/** The Orca project a task is tagged with; none for a name typed by hand or no project. */
+export function projectOfTodo(projects: readonly OrcaProject[], todo: Todo): OrcaProject | undefined {
+  return todo.project ? projects.find((project) => project.name === todo.project) : undefined
+}
+
+/** Where a task can be sent: only its own Orca project when it has one, else any. */
+export function sendProjects(projects: readonly OrcaProject[], todo: Todo): readonly OrcaProject[] {
+  const own = projectOfTodo(projects, todo)
+  return own ? [own] : projects
+}
+
+/** The agents a task can go to: those working in its Orca project when it has one, else all. */
 export function agentsFor(
   projects: readonly OrcaProject[],
   agents: readonly AgentOption[],
   todo: Todo
 ): AgentOption[] {
-  const rank = (agent: AgentOption) => (projectOfAgent(projects, agent)?.name === todo.project ? 0 : 1)
-  return agents
-    .map((agent, index) => ({ agent, index }))
-    .sort((a, b) => rank(a.agent) - rank(b.agent) || a.index - b.index)
-    .map(({ agent }) => agent)
+  const own = projectOfTodo(projects, todo)
+  return own ? agents.filter((agent) => projectOfAgent(projects, agent) === own) : [...agents]
 }
 
-/** Where sending a task starts: the first running agent, else a new one in the task's project. */
+/** Where sending a task starts: a new agent would start in the task's project. */
 export function startSend(projects: readonly OrcaProject[], todo: Todo): SendState {
-  const own = projects.find((project) => project.name === todo.project)
-  const first = (own ?? projects[0])?.workspaces[0]
+  const first = sendProjects(projects, todo)[0]?.workspaces[0]
   return { agents: null, target: NEW_AGENT, workspace: first ? workspaceKey(first) : '', busy: false }
 }
 
@@ -683,11 +758,10 @@ export function withAgents(
   agents: readonly AgentOption[],
   todo: Todo
 ): SendState {
-  const ordered = agentsFor(projects, agents, todo)
-  return { ...send, agents: ordered, target: ordered.length > 0 ? agentKey(ordered[0]) : NEW_AGENT }
+  return { ...send, agents: agentsFor(projects, agents, todo) }
 }
 
-/** Whether the send form names somewhere the task can go. */
+/** Whether the task can go where `target` names. */
 export function canSend(projects: readonly OrcaProject[], send: SendState): boolean {
   if (send.busy || send.agents === null) {
     return false
