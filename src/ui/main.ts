@@ -4,6 +4,7 @@
 import { completeTaskBox, continueList } from '../core/markdown.ts'
 import { toggleTaskBox } from '../core/markdownHtml.ts'
 import { applySlash, matchSlash, slashQuery } from '../core/slash.ts'
+import { SKILL_REMOVED_KEY } from '../core/skill.ts'
 import { applyChange, diffTodos, isEmptyChange, type ListChange } from '../core/listChange.ts'
 import { isHue } from '../core/palette.ts'
 import { isProjectColor, withProjectColors } from '../core/projectColors.ts'
@@ -794,6 +795,37 @@ async function saveVault(): Promise<void> {
   showToast('success', folder ? `Syncing the lists with ${folder}` : 'Vault sync is off')
 }
 
+/** Turns "Let agents add to-dos" on or off; the worker installs or removes the skill as it hears it. */
+async function toggleAgentSkill(): Promise<void> {
+  const next = !state.agentSkill
+  try {
+    await orca.settings.set('agentSkill', next)
+  } catch (error) {
+    return showToast('danger', `Could not change the setting: ${report(error)}`)
+  }
+  state.agentSkill = next
+  render(['header'])
+  showToast(
+    'success',
+    next ? 'Agents can add to-dos. Start a new agent session for it to see the skill.' : 'Agents can no longer add to-dos: the skill is removed.'
+  )
+}
+
+async function loadAgentSkill(): Promise<void> {
+  const [setting, removed] = await Promise.all([
+    orca.settings.get('agentSkill').catch(() => undefined),
+    orca.storage.get(SKILL_REMOVED_KEY).catch(() => null)
+  ])
+  const on = setting === true
+  if (on !== state.agentSkill || (removed === true) !== state.skillRemoved) {
+    state.agentSkill = on
+    state.skillRemoved = removed === true
+    if (state.popover === 'lists' && !state.editingVault) {
+      render(['header'])
+    }
+  }
+}
+
 async function loadVaultFolder(): Promise<void> {
   const value = await orca.settings.get('vaultFolder').catch(() => undefined)
   const folder = typeof value === 'string' ? value.trim() : ''
@@ -1132,6 +1164,8 @@ function onAct(act: string, target: HTMLElement): void {
       return render(['header'])
     case 'vault-save':
       return void saveVault()
+    case 'skill-toggle':
+      return void toggleAgentSkill()
     case 'search-toggle':
       return setSearching(!state.searching)
     case 'form-submit':
@@ -1742,6 +1776,9 @@ async function start(): Promise<void> {
 
   // Another open panel of this plugin, or the worker, changed the list.
   orca.storage.onDidChange(({ key }) => {
+    if (key === SKILL_REMOVED_KEY) {
+      return void loadAgentSkill()
+    }
     if (key === PREFS_KEY) {
       // Read once the panel's own changes are in: until then the stored lists may be older.
       if (pendingPrefs > 0) {
@@ -1781,8 +1818,12 @@ async function start(): Promise<void> {
     .catch(() => undefined)
 
   void loadVaultFolder()
+  void loadAgentSkill()
   // Also changed under the plugin in Orca's Settings.
-  orca.settings.onDidChange(() => void loadVaultFolder())
+  orca.settings.onDidChange(() => {
+    void loadVaultFolder()
+    void loadAgentSkill()
+  })
 
   void loadProjects()
   orca.on('workspace.created', () => void loadProjects())

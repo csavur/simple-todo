@@ -24,7 +24,7 @@ Orca lists the access the plugin asks for (see [Access](#access)) and installs i
 - **Send to an agent**: the agent button on a card pops up the agents running in its project (or anywhere, for a to-do without one), or starts a new agent with it, on this machine or a paired server. The card then shows what that agent is doing, as it happens, and the agent reports back when it is done or stuck (see [Reports from agents](#reports-from-agents)). Click the agent on the card to go to its terminal; if that has closed, its session is resumed. "Copy for agent" in a card's menu copies the same hand-off for an agent anywhere else.
 - **Addresses**: every to-do gets a short address such as `WEB-12`, from its project's name, shown on the card (a click copies it). It never changes and its number is never given again, so you and your agents can name a to-do by it; the search box finds it.
 - **Links**: web addresses and GitHub's `owner/repo#123` in a to-do become links, and the card shows a chip for each issue, pull request and page it names.
-- **From an agent**: ask a coding agent to add a to-do and it lands in the list. The plugin installs the skill that tells agents how (see [Agents](#agents)).
+- **From an agent**: ask a coding agent to add a to-do and it lands in the list. Turn on "Let agents add to-dos" in the list menu and the plugin installs the skill that tells agents how, or install it yourself (see [Agents](#agents)).
 - **Housekeeping**: undo after deleting, clearing, archiving and importing; done to-dos are archived after a number of days; export a list as Markdown or everything as a JSON backup, and import either.
 - **Progress**: a thin bar under the list's name shows its to-dos as done, being worked on by an agent, waiting on you, and still to do, with each count spelled out beside it.
 - **Quick add and status bar**: Cmd+Alt+/ opens the form for a new to-do. The status bar shows how many are open, flagged when any is urgent or overdue.
@@ -72,7 +72,7 @@ Send a to-do to an agent from its card, and it reports back: the to-do is ticked
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/add-dark.png"><img src="assets/screenshots/add-light.png" alt="The new to-do form with its project picker open, each project in its color" width="300"></picture><br><sub>Projects and priorities in color</sub><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/colors-dark.png"><img src="assets/screenshots/colors-light.png" alt="A card color picker open over cards tinted violet, aqua and yellow" width="300"></picture><br><sub>Color a card</sub></td>
   </tr>
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/lists-menu-dark.png"><img src="assets/screenshots/lists-menu-light.png" alt="The list menu: All lists, each list with its rename, default project and delete, and the Obsidian vault folder" width="300"></picture><br><sub>Every list in one menu</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/lists-menu-dark.png"><img src="assets/screenshots/lists-menu-light.png" alt="The list menu: All lists, each list with its rename, default project and delete, the Obsidian vault folder, and whether agents can add to-dos" width="300"></picture><br><sub>Every list in one menu</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/all-lists-dark.png"><img src="assets/screenshots/all-lists-light.png" alt="Every list together, each card led by the list it is in" width="300"></picture><br><sub>All lists</sub></td>
   </tr>
 </table>
@@ -94,9 +94,9 @@ The to-do shows in the panel within a few seconds, marked "from an agent". You c
 
 Agents learn how from the `simple-todo` skill, [skills/simple-todo/SKILL.md](skills/simple-todo/SKILL.md). There are two ways to install it; use either.
 
-**With the plugin (nothing to do).** "Let agents add to-dos", under the plugin in Orca's Settings, is on by default. While it is on, the plugin keeps the skill in `~/.agents/skills/simple-todo`, where opencode, pi and other agents that read the shared skills folder find it, and links it into `~/.claude/skills` for Claude Code. It updates the skill when the plugin updates and removes it when you turn the setting off.
+**With the plugin.** Turn on "Let agents add to-dos" at the bottom of the list menu (the list's name at the top of the panel), or under the plugin in Orca's Settings; it is off until you do, as it writes outside Orca. While it is on, the plugin keeps the skill in `~/.agents/skills/simple-todo`, where opencode, pi and other agents that read the shared skills folder find it, and links it into `~/.claude/skills` for Claude Code. It updates the skill when the plugin updates and removes it when you turn the setting off.
 
-**Yourself.** If you keep your agents' skills in your own setup, turn the setting off and install the skill with the [skills CLI](https://github.com/vercel-labs/skills):
+**Yourself.** If you keep your agents' skills in your own setup, leave the setting off and install the skill with the [skills CLI](https://github.com/vercel-labs/skills):
 
 ```sh
 npx skills add csavur/simple-todo
@@ -107,6 +107,17 @@ or copy `skills/simple-todo` from this repository into your agent's skills folde
 Either way, start a new agent session afterwards: agents read their skills when a session starts.
 
 The two ways do not fight. The plugin only touches a copy it wrote and nobody changed since: a `simple-todo` skill you installed or edited is left alone, and so is a skills folder it cannot write to. `orca plugin logs` says when that happens.
+
+#### Removing the skill
+
+Turn "Let agents add to-dos" off: the plugin removes the skill and its link. Do that before you uninstall the plugin, since an uninstalled plugin cannot clean up after itself. If the plugin is already gone, remove them by hand:
+
+```sh
+rm -r ~/.agents/skills/simple-todo
+rm ~/.claude/skills/simple-todo   # the link; what it points to is the folder above
+```
+
+A skill you delete by hand while the setting is on stays deleted: the plugin installs the skill when it starts or when you turn the setting on, and never puts back one you removed. The list menu then says "On, but you deleted the skill". To have it back, turn the setting off and on again. The same goes for the link in `~/.claude/skills`.
 
 ### How it works
 
@@ -148,7 +159,7 @@ The plugin runs a worker (`trusted-worker`), which Orca keeps running to update 
 
 Projects on a paired Orca server belong to another Orca runtime, which the plugin API does not reach. For those the worker runs the `orca` CLI that ships with the app (`environment list`, `repo list`, `worktree list`, `worktree ps`, `terminal list`, `terminal send`, `terminal switch`, `worktree activate`, `agent launch` and `plugin open`). The CLI acts with your own access, outside the capability list above.
 
-The worker also touches three places in your home folder, outside the capability list too: it reads `~/.simple-todo/inbox.md`, and, while "Let agents add to-dos" is on, writes `~/.agents/skills/simple-todo` and a link to it in `~/.claude/skills`. When a vault folder is set, it reads and writes the list notes in that folder, and removes a list note it wrote when you delete the list.
+The worker also touches three places in your home folder, outside the capability list too: it reads `~/.simple-todo/inbox.md`, and, while "Let agents add to-dos" is on (it is off until you turn it on), writes `~/.agents/skills/simple-todo` and a link to it in `~/.claude/skills`. When a vault folder is set, it reads and writes the list notes in that folder, and removes a list note it wrote when you delete the list.
 
 ## Develop
 

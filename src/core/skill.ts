@@ -4,6 +4,9 @@
 // file in step with this function.
 
 export const SKILL_NAME = 'simple-todo'
+/** Storage key the worker sets when the person removed the skill it installed: it stays removed
+ *  until "Let agents add to-dos" is turned off and on again. The panel reads it to say so. */
+export const SKILL_REMOVED_KEY = 'skillRemoved'
 
 /** The inbox as a skill names it: the same file for everyone, whatever their home folder is. */
 export const SKILL_INBOX = '~/.simple-todo/inbox.md'

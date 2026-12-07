@@ -15,7 +15,7 @@ export interface Settings {
   archiveAfterDays: number
   /** Show a desktop notification when a to-do becomes due. */
   dueReminders: boolean
-  /** Keep the agent skill installed, so agents know how to add to-dos. */
+  /** Keep the agent skill installed, so agents know how to add to-dos. Off until the person turns it on. */
   agentSkill: boolean
   /** A folder of Markdown notes to keep the lists in step with; empty keeps them on this machine. */
   vaultFolder: string
@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   completeOnReport: true,
   archiveAfterDays: 14,
   dueReminders: true,
-  agentSkill: true,
+  agentSkill: false,
   vaultFolder: ''
 }
 
@@ -38,7 +38,7 @@ export function parseSettings(stored: Record<string, unknown>): Settings {
     archiveAfterDays:
       typeof days === 'number' && Number.isFinite(days) && days >= 0 ? Math.floor(days) : DEFAULT_SETTINGS.archiveAfterDays,
     dueReminders: stored.dueReminders !== false,
-    agentSkill: stored.agentSkill !== false,
+    agentSkill: stored.agentSkill === true,
     vaultFolder: typeof stored.vaultFolder === 'string' ? stored.vaultFolder.trim() : ''
   }
 }

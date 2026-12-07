@@ -225,8 +225,8 @@ export const SCENES: Scene[] = [
   {
     id: 'lists-menu',
     caption: 'Every list in one menu',
-    alt: 'The list menu: All lists, each list with its rename, default project and delete, export and import, and the Obsidian vault folder.',
-    height: 520,
+    alt: 'The list menu: All lists, each list with its rename, default project and delete, export and import, the Obsidian vault folder, and whether agents can add to-dos.',
+    height: 570,
     pointAt: 'home',
     state: base({ todos: inLists, prefs: listed, popover: 'lists', vaultFolder: '~/Obsidian/To-dos' } as Partial<UiState>)
   },

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "simple-todo",
   "name": "Simple Todo",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags, colors and lists, tagged with your Orca projects. Send one to an agent and it reports back when it is done. The lists can live in an Obsidian vault.",
   "license": "MIT",
   "author": {
@@ -126,9 +126,9 @@
       {
         "key": "agentSkill",
         "title": "Let agents add to-dos",
-        "description": "Keeps a simple-todo skill in ~/.agents/skills, linked into ~/.claude/skills, that tells coding agents how to add a to-do. Turning it off removes the skill. A skill of that name you installed or changed yourself is left alone.",
+        "description": "Off by default. While on, keeps a simple-todo skill in ~/.agents/skills, linked into ~/.claude/skills, that tells coding agents how to add a to-do. Turning it off removes the skill. A skill of that name you installed or changed yourself is left alone, and one you delete is not put back until you turn this off and on again.",
         "type": "boolean",
-        "default": true
+        "default": false
       },
       {
         "key": "archiveAfterDays",

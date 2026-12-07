@@ -142,7 +142,7 @@ const SHOWCASES = [
   {
     id: 'lists',
     panels: [
-      { scene: 'lists-menu', height: 520, left: 330, top: 200, caption: 'Every list in one menu' },
+      { scene: 'lists-menu', height: 570, left: 330, top: 175, caption: 'Every list in one menu' },
       { scene: 'all-lists', height: 700, left: 890, top: 150, caption: 'All lists, each to-do with its list' }
     ]
   }
