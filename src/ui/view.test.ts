@@ -6,6 +6,7 @@ import { DEFAULT_PREFS, EMPTY_FORM, formOf, initialState, NEW_AGENT, startSend, 
 import { matchSlash } from '../core/slash.ts'
 import { dayOf } from '../core/todos.ts'
 import { addDays } from '../core/transfer.ts'
+import { agentStatus } from '../core/todos.ts'
 import { ageOf, composer, filterPopover, header, isLong, list, listsPopover, slashMenu, summary, toast } from './view.ts'
 
 const NOW = 10 * 24 * 60 * 60_000
@@ -71,19 +72,27 @@ test('the title is the name of the list shown, and becomes a text box while rena
   assert.ok(!renaming.includes('data-act="lists-toggle"'))
 })
 
-test('the list menu switches lists and holds export, import and delete', () => {
-  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'work' }
+test('the list menu switches lists, renames and deletes each one, and folds export and import', () => {
+  const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'default' }
   const todos: Todo[] = [...seed, { id: 'w', text: 'Work thing', done: false, createdAt: NOW, list: 'work' }]
   const html = listsPopover(stateOf({ todos, prefs }))
-  assert.ok(html.includes('aria-checked="true" data-act="list-pick" data-value="work"'))
+  assert.ok(html.includes('aria-checked="true" data-act="list-pick" data-value="default"'))
   assert.ok(html.includes('<span class="grow truncate">Simple Todo</span><span class="count">3</span>'))
   assert.ok(html.includes('<span class="grow truncate">Work</span><span class="count">1</span>'))
-  for (const act of ['list-new', 'title-edit', 'export-markdown', 'export-json', 'import', 'copy-inbox', 'list-delete']) {
-    assert.ok(html.includes(`data-act="${act}"`), act)
+  // Any list can be renamed or deleted from the menu, not only the one shown; never the first list.
+  assert.ok(html.includes('data-act="list-rename" title="Rename &quot;Work&quot;" aria-label="Rename &quot;Work&quot;" data-value="work"'))
+  assert.ok(html.includes('data-act="list-delete" title="Delete &quot;Work&quot;" aria-label="Delete &quot;Work&quot;" data-value="work"'))
+  assert.ok(html.includes('data-value="default"') && !html.includes('data-act="list-delete" title="Delete &quot;Simple Todo&quot;"'))
+  // Export and import are folded into one item.
+  assert.ok(html.includes('data-act="lists-more" aria-expanded="false"') && !html.includes('data-act="export-json"'))
+  const more = listsPopover(stateOf({ todos, prefs, listsMore: true }))
+  for (const act of ['export-markdown', 'export-json', 'import', 'copy-inbox']) {
+    assert.ok(more.includes(`data-act="${act}"`), act)
   }
-  assert.ok(listsPopover(stateOf({ todos, prefs, confirmList: true })).includes('data-act="list-delete-yes"'))
-  // The first list cannot be deleted.
-  assert.ok(!listsPopover(stateOf()).includes('list-delete'))
+  // Deleting asks first, saying how many to-dos go with the list.
+  const asking = listsPopover(stateOf({ todos, prefs, confirmList: 'work' }))
+  assert.ok(asking.includes('Delete "Work" and its 1 to-do?'))
+  assert.ok(asking.includes('data-act="list-delete-yes" data-value="work"'))
   assert.ok(header(stateOf({ popover: 'lists' }), NOW).includes('class="popover lists-popover"'))
   // With one list there is nothing to gather.
   assert.ok(!listsPopover(stateOf()).includes('data-act="list-all"'))
@@ -100,10 +109,13 @@ test('All lists shows every list\'s to-dos, labelled, and asks which list a new 
   const menu = listsPopover(all)
   assert.ok(menu.includes('aria-checked="true" data-act="list-all"'))
   assert.ok(menu.includes('aria-checked="false" data-act="list-pick" data-value="work"'))
-  for (const act of ['title-edit', 'list-project-edit', 'export-markdown', 'import', 'list-delete']) {
-    assert.ok(!menu.includes(`data-act="${act}"`), act)
+  // Each list keeps its own rename and delete; what acts on the list shown waits until one is.
+  assert.ok(menu.includes('data-act="list-delete" title="Delete &quot;Work&quot;"'))
+  const more = listsPopover({ ...all, listsMore: true })
+  for (const act of ['export-markdown', 'import']) {
+    assert.ok(!more.includes(`data-act="${act}"`), act)
   }
-  assert.ok(menu.includes('data-act="export-json"') && menu.includes('data-act="list-new"'))
+  assert.ok(more.includes('data-act="export-json"') && more.includes('data-act="list-new"'))
 
   const top = header(all, NOW)
   assert.ok(top.includes('<span class="truncate">All lists</span>'))
@@ -115,10 +127,13 @@ test('All lists shows every list\'s to-dos, labelled, and asks which list a new 
   assert.ok(rows.includes('title="In the list Simple Todo"'))
   assert.ok(!list(stateOf({ todos, prefs }), NOW, KINDS).includes('title="In the list'))
 
+  // The form asks which list, with the panel's own picker.
   const form = composer({ ...all, adding: true })
-  assert.ok(form.includes('data-input="list" data-scope="add"'))
-  assert.ok(form.includes('<option value="work" selected>Work</option>'))
-  assert.ok(!composer(stateOf({ todos, prefs, adding: true })).includes('data-input="list"'))
+  assert.ok(form.includes('data-act="picker-toggle" data-value="list" data-scope="add" aria-haspopup="listbox" aria-expanded="false" aria-label="List: Work"'))
+  const open = composer({ ...all, adding: true, picker: { field: 'list', scope: 'add' } })
+  assert.ok(open.includes('aria-selected="true" data-act="pick-list" data-scope="add" data-value="work"'))
+  assert.ok(open.includes('data-act="pick-list" data-scope="add" data-value="default"'))
+  assert.ok(!composer(stateOf({ todos, prefs, adding: true })).includes('data-value="list"'))
 })
 
 test('the filter lists projects with tasks and every priority, ticked unless hidden', () => {
@@ -188,8 +203,23 @@ test('the composer shows only when adding, with the draft in it', () => {
   const html = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'a <b>', project: 'web', priority: 'high' } }))
   assert.ok(html.includes('>a &lt;b&gt;</textarea>'))
   assert.ok(html.includes('placeholder="Title, e.g. Fix the login redirect&#10;Details or a checklist. Type / for formatting."'))
-  assert.ok(html.includes('<option value="p:web" selected>web</option>'))
-  assert.ok(html.includes('<option value="high" selected>High</option>'))
+  // Closed pickers show the choice, with its color.
+  assert.ok(html.includes('data-act="picker-toggle" data-value="project" data-scope="add" aria-haspopup="listbox" aria-expanded="false" aria-label="Project: web"'))
+  assert.ok(html.includes('aria-label="Priority: High"><span class="dot priority-high lead" aria-hidden="true"></span><span class="grow truncate">High</span>'))
+  assert.ok(!html.includes('role="listbox"'))
+  // Open, a picker lists its choices, each with its dot, the current one ticked.
+  const prefs = { ...DEFAULT_PREFS, projectColors: { web: 'green' as const } }
+  const draft = { ...EMPTY_FORM, text: 'x', project: 'web', priority: 'high' as const }
+  const projectsOpen = composer(stateOf({ adding: true, prefs, draft, picker: { field: 'project', scope: 'add' } }))
+  assert.ok(projectsOpen.includes('class="popover picker-popover" role="listbox" aria-label="Project"'))
+  assert.ok(projectsOpen.includes('role="option" aria-selected="true" data-act="pick-project" data-scope="add" data-value="p:web"><span class="tick">'))
+  assert.ok(projectsOpen.includes('<span class="dot pc-green lead" aria-hidden="true"></span><span class="grow truncate">web</span>'))
+  assert.ok(projectsOpen.includes('data-value="none"') && projectsOpen.includes('data-value="other"'))
+  const prioritiesOpen = composer(stateOf({ adding: true, draft, picker: { field: 'priority', scope: 'add' } }))
+  assert.equal(count(prioritiesOpen, 'data-act="pick-priority"'), 5)
+  assert.ok(prioritiesOpen.includes('aria-selected="true" data-act="pick-priority" data-scope="add" data-value="high"'))
+  // A picker of the editor stays shut in the new-task form.
+  assert.ok(!composer(stateOf({ adding: true, draft, picker: { field: 'priority', scope: 'edit' } })).includes('role="listbox"'))
   assert.ok(html.includes('data-act="form-submit" data-scope="add" >Add</button>'))
   assert.ok(html.includes('data-input="tags" data-scope="add"'))
   assert.ok(html.includes('class="field date unset" type="date" data-input="due" data-scope="add"'))
@@ -201,12 +231,13 @@ test('the composer shows only when adding, with the draft in it', () => {
 
 test('a form offers a hand-typed project, keeps a vanished one, and previews', () => {
   const custom = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', custom: true, customProject: 'err"ands' } }))
-  assert.ok(custom.includes('<option value="other" selected>'))
+  assert.ok(custom.includes('aria-label="Project: Other name…"'))
   assert.ok(custom.includes('data-input="customProject" data-scope="add"'))
   assert.ok(custom.includes('value="err&quot;ands"'))
 
   const vanished = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', project: 'gone' } }))
-  assert.ok(vanished.includes('<option value="p:gone" selected>gone</option>'))
+  assert.ok(vanished.includes('aria-label="Project: gone"'))
+  assert.ok(composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', project: 'gone' }, picker: { field: 'project', scope: 'add' } })).includes('aria-selected="true" data-act="pick-project" data-scope="add" data-value="p:gone"'))
 
   const preview = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: '**b**', preview: true } }))
   assert.ok(preview.includes('<strong>b</strong>') && !preview.includes('<textarea'))
@@ -235,6 +266,16 @@ test('a done row can be reopened', () => {
   const html = list(stateOf({ prefs: { ...DEFAULT_PREFS, view: 'done' } }), NOW, KINDS)
   assert.ok(html.includes('<li class="row priority-none done"'))
   assert.ok(html.includes('aria-label="Reopen &quot;Ship it&quot;"'))
+  // Only an open to-do has a button to send it to an agent.
+  assert.ok(!html.includes('data-act="send"'))
+})
+
+test('an open row has a button to send it to an agent, pressed while sending', () => {
+  const html = list(stateOf({}), NOW, KINDS)
+  assert.ok(html.includes('aria-label="Send &quot;Write docs&quot; to an agent" data-id="a" aria-expanded="false"'))
+  assert.equal(count(html, 'data-act="send"'), 3)
+  const sending = list(stateOf({ row: { kind: 'send', id: 'c', send: startSend(projects, seed[2]) } }), NOW, KINDS)
+  assert.ok(sending.includes('data-act="send" title="Send &quot;Fix login&quot; to an agent" aria-label="Send &quot;Fix login&quot; to an agent" data-id="c" aria-expanded="true"'))
 })
 
 test('a row\'s menu offers its actions, and opening the project only for an Orca project', () => {
@@ -258,7 +299,7 @@ test('a row can be edited in place, asked about before deleting, and offer its w
   const editing = list(stateOf({ row: { kind: 'edit', id: 'c', form: formOf(seed[2]) } }), NOW, KINDS)
   assert.ok(editing.includes('<li class="row editing priority-urgent" data-id="c">'))
   assert.ok(editing.includes('data-input="text" data-scope="edit"'))
-  assert.ok(editing.includes('<option value="urgent" selected>Urgent</option>'))
+  assert.ok(editing.includes('aria-label="Priority: Urgent"'))
   assert.ok(editing.includes('>Save</button>'))
 
   const deleting = list(stateOf({ row: { kind: 'delete', id: 'a' } }), NOW, KINDS)
@@ -269,27 +310,36 @@ test('a row can be edited in place, asked about before deleting, and offer its w
   assert.ok(jumping.includes('web (main)'))
 })
 
-test('sending lists running agents and, for a new one, the agent and workspace', () => {
+test('the agent button pops up the running agents and a new one to start', () => {
   const start = startSend(projects, seed[2])
   const loading = list(stateOf({ row: { kind: 'send', id: 'c', send: start } }), NOW, KINDS)
-  assert.ok(loading.includes('Looking for agents'))
+  assert.ok(loading.includes('class="popover row-popover send-popover"') && loading.includes('Looking for agents'))
 
   const agents = [{ terminalId: 't1', title: 'Fix login', agent: 'codex', workspaceId: 'web-fix' }]
   const send = withAgents(projects, start, agents, seed[2])
   const running = list(stateOf({ row: { kind: 'send', id: 'c', send } }), NOW, KINDS)
-  assert.ok(running.includes('aria-checked="true" data-act="send-target" data-value="|t1"'))
+  // The popup sits with the card's buttons, not under the card.
+  assert.ok(/class="row-actions anchor">[\s\S]*send-popover[\s\S]*<\/div>\s*<\/li>/.test(running))
+  assert.ok(running.includes('data-act="send-to" data-id="c" data-value="|t1" >'))
   assert.ok(running.includes('codex · web / fix-login'))
-  assert.ok(!running.includes('data-input="send-workspace"'))
-  assert.ok(running.includes('data-act="send-submit" data-id="c" >Send</button>'))
+  assert.ok(running.includes('<option value="|web-main" selected>'))
+  assert.ok(running.includes('<option value="claude" selected>Claude Code</option>'))
+  assert.ok(running.includes('data-act="send-to" data-id="c" data-value="new" >Start a new agent</button>'))
 
-  const fresh = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: NEW_AGENT } } }), NOW, KINDS)
-  assert.ok(fresh.includes('<option value="|web-main" selected>'))
-  assert.ok(fresh.includes('<option value="claude" selected>Claude Code</option>'))
+  assert.ok(running.includes('Send to an agent in web'))
+  const idle = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, agents: [] } } }), NOW, KINDS)
+  assert.ok(idle.includes('No agent is running in web.'))
+  // A to-do without an Orca project can go anywhere.
+  const loose = list(stateOf({ row: { kind: 'send', id: 'd', send: { ...startSend(projects, seed[3]), agents: [] } } }), NOW, KINDS)
+  assert.ok(loose.includes('>Send to an agent<') && loose.includes('No agent is running.'))
+  const nowhere = list(stateOf({ projects: [], row: { kind: 'send', id: 'c', send: { ...send, agents: [] } } }), NOW, KINDS)
+  assert.ok(nowhere.includes('no workspace') && !nowhere.includes('data-value="new"'))
 
-  const nowhere = list(stateOf({ projects: [], row: { kind: 'send', id: 'c', send: { ...send, agents: [], target: NEW_AGENT } } }), NOW, KINDS)
-  assert.ok(nowhere.includes('no workspace') && nowhere.includes('data-id="c" disabled>Send'))
-  const busy = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, busy: true } } }), NOW, KINDS)
-  assert.ok(busy.includes('disabled>Sending…'))
+  const busy = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: '|t1', busy: true } } }), NOW, KINDS)
+  assert.ok(busy.includes('data-value="|t1" disabled>') && busy.includes('Sending…'))
+  assert.ok(busy.includes('data-value="new" disabled>Start a new agent'))
+  const starting = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: NEW_AGENT, busy: true } } }), NOW, KINDS)
+  assert.ok(starting.includes('disabled>Starting…'))
 })
 
 test('a card shows tags, the due day, progress on its task boxes, and where it was sent', () => {
@@ -311,11 +361,125 @@ test('a card shows tags, the due day, progress on its task boxes, and where it w
   assert.ok(html.includes('class="meta-item due due-soon"') && html.includes('Tomorrow'))
   assert.ok(html.includes('class="meta-item due due-overdue"') && html.includes('2d overdue'))
   assert.ok(html.includes('title="1 of 3 done"') && html.includes('style="width:33%"') && html.includes('1/3'))
-  assert.ok(html.includes('class="meta-item agent agent-working" title="Sent to Fix &lt;it&gt;"'))
+  // A click on the agent goes to it.
+  assert.ok(html.includes('class="meta-item agent agent-working" type="button" data-act="agent-open" data-id="x" data-tip="Go to Fix &lt;it&gt;"'))
   assert.ok(html.includes('<span class="agent-state">working</span>'))
   // An agent that was idle when it got the to-do is not reported as finished.
-  assert.ok(html.includes('class="meta-item agent" title="Sent to Idle"'))
+  assert.ok(html.includes('class="meta-item agent" type="button" data-act="agent-open" data-id="y" data-tip="Go to Idle"'))
   assert.ok(html.includes('from an agent'))
+})
+
+test('a project shows with its color, which the card menu changes', () => {
+  const prefs = { ...DEFAULT_PREFS, projectColors: { web: 'violet' as const } }
+  const html = list(stateOf({ prefs }), NOW, KINDS)
+  assert.ok(html.includes('<span class="meta-item project"><span class="dot pc-violet " aria-hidden="true"></span><span class="truncate">web</span></span>'))
+  // A project without a stored color yet is gray.
+  assert.ok(html.includes('<span class="dot pc-gray " aria-hidden="true"></span><span class="truncate">orca</span>'))
+  assert.ok(list(stateOf({ prefs, row: { kind: 'menu', id: 'c' } }), NOW, KINDS).includes('data-act="color-pick" data-id="c"'))
+  // No project, no color to pick.
+  assert.ok(!list(stateOf({ prefs, row: { kind: 'menu', id: 'd' } }), NOW, KINDS).includes('data-act="color-pick"'))
+  const picking = list(stateOf({ prefs, row: { kind: 'color', id: 'c' } }), NOW, KINDS)
+  assert.ok(picking.includes('Color for web'))
+  assert.ok(picking.includes('role="radio" aria-checked="true" data-act="project-color" data-id="c" data-value="violet"'))
+  assert.equal(count(picking, 'data-act="project-color"'), 8)
+})
+
+test('the header shows the list\'s progress, each part counted in words', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: NOW, started: true }
+  const todos: Todo[] = [
+    ...seed,
+    { id: 'w', text: 'Works', done: false, createdAt: NOW, agent: { ...link, state: 'working' } },
+    { id: 'n', text: 'Waits', done: false, createdAt: NOW, agent: { ...link, state: 'blocked' } }
+  ]
+  const html = header(stateOf({ todos }), NOW)
+  assert.ok(html.includes('role="img" aria-label="1 of 6 done, 17%: 1 done, 1 working, 1 needs you, 3 to do"'))
+  assert.ok(html.includes('class="progress-part part-done" style="flex-grow:1" data-tip="1 done"'))
+  assert.ok(html.includes('class="progress-part part-open" style="flex-grow:3" data-tip="3 to do"'))
+  assert.ok(html.includes('1 of 6 done · 17%'))
+  // A part with nothing in it is left out; an empty list has no bar.
+  assert.ok(!header(stateOf(), NOW).includes('part-working'))
+  assert.ok(!header(stateOf({ todos: [] }), NOW).includes('list-progress'))
+})
+
+test('a card takes the color picked from its menu', () => {
+  const todos: Todo[] = [{ id: 'k', text: 'Tinted', done: false, createdAt: NOW, color: 'aqua' }, { id: 'p', text: 'Plain', done: false, createdAt: NOW }]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.includes('<li class="row priority-none cc-aqua" data-id="k">'))
+  assert.ok(html.includes('<li class="row priority-none" data-id="p">'))
+  assert.ok(list(stateOf({ todos, row: { kind: 'menu', id: 'p' } }), NOW, KINDS).includes('data-act="card-color-pick" data-id="p"'))
+  const picking = list(stateOf({ todos, row: { kind: 'card-color', id: 'k' } }), NOW, KINDS)
+  assert.equal(count(picking, 'data-act="card-color"'), 8)
+  assert.ok(picking.includes('aria-checked="true" data-act="card-color" data-id="k" data-value="aqua"'))
+  assert.ok(picking.includes('aria-checked="false" data-act="card-color" data-id="k" data-value=""'))
+})
+
+test('to-dos whose agent waits on the person lead the list under a heading', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: NOW, started: true, state: 'blocked' as const }
+  const todos: Todo[] = [...seed, { id: 'w', text: 'Waits', done: false, createdAt: NOW, agent: link }]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.startsWith('<ul class="rows"><li class="group-label" role="presentation">Needs you<span class="count">1</span></li><li class="row'))
+  assert.ok(html.indexOf('data-id="w"') < html.indexOf('Everything else'))
+  assert.ok(!list(stateOf(), NOW, KINDS).includes('group-label'))
+})
+
+test('a card shows its address to copy, and chips for the issues, pull requests and pages it names', () => {
+  const todos: Todo[] = [
+    {
+      id: 'x',
+      ref: 'WEB-12',
+      text: 'Fix it, see acme/web#42 and https://github.com/acme/web/pull/7 or [docs](https://www.example.com/a?b=1&c=2)\n`not/this#1`',
+      done: false,
+      createdAt: NOW
+    }
+  ]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.includes('class="meta-item ref" type="button" data-act="copy-ref" data-value="WEB-12" data-tip="WEB-12 is this to-do&#39;s address: it never changes, so you and agents can name the to-do by it. Click to copy it." aria-label="Copy the address WEB-12">WEB-12</button>'))
+  assert.ok(html.includes('data-href="https://github.com/acme/web/issues/42"'))
+  assert.ok(html.includes('<span class="truncate">acme/web#42</span>'))
+  assert.ok(html.includes('<span class="truncate">acme/web#7</span>'))
+  assert.ok(html.includes('<span class="truncate">example.com</span>'))
+  assert.ok(!html.includes('not/this#1</span>'))
+  // The menu copies the to-do for an agent.
+  assert.ok(list(stateOf({ todos, row: { kind: 'menu', id: 'x' } }), NOW, KINDS).includes('data-act="copy-handoff" data-id="x"'))
+})
+
+test('a card says what its agent reported, and asks for a review when it stopped without a word', () => {
+  const link = { terminalId: 't1', title: 'Fixer', sentAt: NOW, started: true }
+  const sent = (agent: Todo['agent'], done = false): Todo => ({ id: 'a', text: 'Fix it', done, createdAt: NOW, agent })
+  const status = (agent: Todo['agent'], done = false) => agentStatus(sent(agent, done))
+
+  assert.equal(status(undefined), null)
+  assert.equal(status({ ...link, started: false }), null)
+  assert.deepEqual(status({ ...link, state: 'working' }), { label: 'working', tone: 'working' })
+  assert.deepEqual(status({ ...link, state: 'blocked' }), { label: 'needs you', tone: 'blocked' })
+  // Stopped: the person checks, unless they already ticked it.
+  assert.deepEqual(status({ ...link, state: 'done' }), { label: 'review', tone: 'review' })
+  // Ticked, it is no longer followed: an old state says nothing, only the agent's own report does.
+  assert.equal(status({ ...link, state: 'done' }, true), null)
+  assert.equal(status({ ...link, state: 'working' }, true), null)
+  assert.deepEqual(status({ ...link, state: 'working', report: { kind: 'done', text: 'ok', at: NOW } }, true), { label: 'reported done', tone: 'done' })
+  // Orca's "waiting" waits on the person, as "blocked" does.
+  assert.deepEqual(status({ ...link, state: 'waiting' }), { label: 'needs you', tone: 'blocked' })
+  assert.equal(status({ ...link, started: false, state: 'done' }), null)
+  // The agent's report says more than its terminal.
+  const done = { kind: 'done' as const, text: 'Fixed <it>', at: NOW }
+  const stuck = { kind: 'stuck' as const, text: 'Needs the key', at: NOW }
+  assert.deepEqual(status({ ...link, state: 'done', report: done }), { label: 'reported done', tone: 'done' })
+  assert.deepEqual(status({ ...link, state: 'done', report: stuck }), { label: 'stuck', tone: 'blocked' })
+  // Answered and back at work.
+  assert.deepEqual(status({ ...link, state: 'working', report: stuck }), { label: 'working', tone: 'working' })
+  // How Orca says the run ended.
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'failure' }), { label: 'failed', tone: 'failed' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'interruption' }), { label: 'stopped', tone: 'stopped' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'cancellation' }), { label: 'stopped', tone: 'stopped' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'success' }), { label: 'review', tone: 'review' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'failure', report: done }), { label: 'reported done', tone: 'done' })
+
+  const html = list(stateOf({ todos: [sent({ ...link, state: 'done', report: done }, false)] }), NOW, KINDS)
+  assert.ok(html.includes('class="agent-report report-done" title="What Fixer reported"'))
+  assert.ok(html.includes('<span>Fixed &lt;it&gt;</span>'))
+  const review = list(stateOf({ todos: [sent({ ...link, state: 'done' })] }), NOW, KINDS)
+  assert.ok(review.includes('agent-review') && review.includes('It stopped without reporting') && !review.includes('agent-report'))
 })
 
 test('a long to-do is folded until it is opened', () => {
@@ -363,4 +527,17 @@ test('the toast shows a message, escaped', () => {
   assert.ok(html.includes('class="toast danger"') && html.includes('a &lt;b&gt;'))
   assert.ok(!html.includes('data-act="undo"'))
   assert.ok(toast(stateOf({ toast: { tone: 'neutral', text: 'Deleted.', undo: [] } })).includes('data-act="undo">Undo</button>'))
+})
+
+test('the list menu shows the vault folder, and a box to set it', () => {
+  const off = listsPopover(stateOf({}))
+  assert.ok(off.includes('data-act="vault-edit"'))
+  assert.ok(off.includes('<span class="menu-sub truncate">Off</span>'))
+  const on = listsPopover(stateOf({ vaultFolder: 'D:\\Vault\\<To-dos>' }))
+  assert.ok(on.includes('D:\\Vault\\&lt;To-dos&gt;'))
+  const editing = listsPopover(stateOf({ vaultFolder: 'D:\\Vault', editingVault: true }))
+  assert.ok(editing.includes('data-input="vault" value="D:\\Vault"'))
+  assert.ok(editing.includes('placeholder="D:\\Obsidian\\Vault\\To-dos"'))
+  assert.ok(editing.includes('data-act="vault-save"'))
+  assert.ok(!editing.includes('data-act="vault-edit"'))
 })

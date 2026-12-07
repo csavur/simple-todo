@@ -119,9 +119,71 @@ button:disabled {
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 10px 8px 8px var(--pad);
+}
+
+/* The list's progress, across the header: done, working, waiting on the person, open. The
+   colors are those of the cards' agent states; the legend says each part in words. */
+.list-progress {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding-right: calc(var(--pad) - 8px);
+}
+
+.progress-track {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+}
+
+.progress-part {
+  min-width: 4px;
+  border-radius: 2px;
+}
+
+.part-done {
+  background: #30a46c;
+}
+
+.part-working {
+  background: var(--medium);
+}
+
+.part-needsYou {
+  background: var(--high);
+}
+
+.part-open {
+  background: var(--subtle-strong);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
 }
 
 /* The list's name. Pressing it opens the list menu; the pencil beside it renames the list. */
@@ -208,10 +270,55 @@ button:disabled {
   background: var(--orca-background);
 }
 
-.lists-popover {
+.popover.lists-popover {
   left: 0;
   right: auto;
-  min-width: 230px;
+  min-width: 250px;
+}
+
+/* A list in the menu, with its rename and delete beside it when pointed at or focused. */
+.list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.list-row > .menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.list-row-actions {
+  position: absolute;
+  right: 4px;
+  display: none;
+  gap: 0;
+  padding-left: 6px;
+  border-radius: 6px;
+  background: var(--orca-popover);
+}
+
+.list-row:hover .list-row-actions,
+.list-row:focus-within .list-row-actions {
+  display: flex;
+}
+
+.list-row-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.list-row-actions [data-act='list-delete']:hover {
+  color: var(--urgent);
+}
+
+/* Export and import, opened under their row. */
+.menu-sub-items .menu-item {
+  padding-left: 22px;
+}
+
+.caret.open {
+  transform: rotate(180deg);
 }
 
 .menu-confirm {
@@ -374,6 +481,26 @@ button:disabled {
 
 .menu-item.danger .lead {
   color: inherit;
+}
+
+/* The agent button's popup: running agents to pick, then a new one to start. */
+.send-popover {
+  width: min(280px, calc(100vw - 16px));
+}
+
+.agent-item:hover:disabled {
+  background: none;
+}
+
+.send-note {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+}
+
+.send-new {
+  display: grid;
+  gap: 6px;
+  padding: 2px 4px 4px;
 }
 
 .tick {
@@ -602,6 +729,46 @@ button:disabled {
   gap: 8px;
 }
 
+/* A picker of the task form: a button like a select, and the panel's own list of choices. */
+.picker {
+  min-width: 0;
+}
+
+.field.picker-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 9px;
+  color: inherit;
+  text-align: left;
+}
+
+.picker-button > .lead {
+  flex: none;
+  color: var(--dim);
+}
+
+.picker-button > .dot.lead {
+  margin: 0 3px;
+}
+
+.picker-button > .caret {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--dim);
+}
+
+.picker-popover {
+  left: 0;
+  right: auto;
+  width: max(100%, 190px);
+}
+
+.picker-popover .dot.lead {
+  margin: 0 3px;
+}
+
 .select-wrap {
   position: relative;
   display: flex;
@@ -817,11 +984,16 @@ button:disabled {
 .row-main {
   flex: 1 1 0;
   min-width: 0;
+  /* Holds the floated buttons, however short the text. */
+  display: flow-root;
 }
 
+/* Floated at the top right: the title wraps around the buttons, and what comes under it (the
+   details, the agent's report, the rest of the text) has the card's whole width. */
 .row-actions {
+  float: right;
   gap: 0;
-  margin-top: -3px;
+  margin: -3px -2px 0 6px;
 }
 
 /* Quiet until the row is pointed at or in use, like the row controls of Orca's own lists. */
@@ -865,6 +1037,179 @@ button:disabled {
 .meta-item .icon {
   width: 12px;
   height: 12px;
+}
+
+/* A project's color: the dot carries it, the name beside it stays in the text color. Each hue
+   has a shade for each theme, checked for contrast on the cards and for telling apart, in
+   normal and colour-blind vision (see core/projectColors.ts for the order they are given in). */
+.dot[class*='pc-'] {
+  display: inline-block;
+  background: var(--pc);
+}
+
+.pc-blue,
+.cc-blue { --pc: #338ced; }
+.pc-orange,
+.cc-orange { --pc: #e76624; }
+.pc-aqua,
+.cc-aqua { --pc: #00a888; }
+.pc-yellow,
+.cc-yellow { --pc: #d28e05; }
+.pc-magenta,
+.cc-magenta { --pc: #e24d8b; }
+.pc-green,
+.cc-green { --pc: #0aac23; }
+.pc-violet,
+.cc-violet { --pc: #9887ef; }
+.pc-gray { --pc: color-mix(in srgb, var(--orca-foreground) 38%, transparent); }
+
+html.light .pc-blue,
+html.light .cc-blue { --pc: #257de0; }
+html.light .pc-orange,
+html.light .cc-orange { --pc: #f47230; }
+html.light .pc-aqua,
+html.light .cc-aqua { --pc: #00b894; }
+html.light .pc-yellow,
+html.light .cc-yellow { --pc: #f2a600; }
+html.light .pc-magenta,
+html.light .cc-magenta { --pc: #ee7fac; }
+html.light .pc-green,
+html.light .cc-green { --pc: #008a17; }
+html.light .pc-violet,
+html.light .cc-violet { --pc: #6a4ce2; }
+
+/* A card the person colored: its hue mixed into the card's own color, so it follows the theme.
+   Its gray text is drawn a little stronger, to keep 4.5:1 on every tint in both themes. */
+.row[class*='cc-'] {
+  --dim: color-mix(in srgb, var(--orca-foreground) 20%, var(--orca-muted-foreground));
+  border-color: color-mix(in srgb, var(--pc) 42%, var(--edge));
+  background: color-mix(in srgb, var(--pc) 10%, var(--surface));
+}
+
+.row[class*='cc-']:hover,
+.row[class*='cc-'].active {
+  border-color: color-mix(in srgb, var(--pc) 58%, var(--edge-strong));
+  background: color-mix(in srgb, var(--pc) 13%, var(--surface-strong));
+}
+
+/* The swatch of the panel's own card color. */
+.dot.card-default {
+  display: inline-block;
+  background: var(--surface-strong);
+  box-shadow: inset 0 0 0 1.5px var(--edge-strong);
+}
+
+.meta-item.project .dot {
+  margin: 0 1px;
+}
+
+.check-item .dot.lead {
+  margin: 0 3px;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.swatch .dot {
+  width: 14px;
+  height: 14px;
+}
+
+.swatch:hover {
+  background: var(--subtle-strong);
+}
+
+.swatch[aria-checked='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--orca-foreground);
+}
+
+/* The heading over the to-dos that wait on the person, and over the rest after them. */
+.group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 2px -2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dim);
+}
+
+.group-label:first-child {
+  color: var(--orca-foreground);
+}
+
+/* The agent and the address act on a click, and look like the rest of the line until pointed at. */
+button.meta-item {
+  color: inherit;
+  border-radius: 4px;
+}
+
+button.meta-item:hover {
+  color: var(--orca-foreground);
+}
+
+/* The address: a small outlined pill, so it reads as something to press; it copies itself. */
+.meta-item.ref {
+  padding: 0 5px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  font:
+    10.5px/16px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.meta-item.ref:hover,
+.meta-item.ref:focus-visible {
+  border-color: var(--edge-strong);
+  background: var(--subtle-strong);
+  color: var(--orca-foreground);
+}
+
+/* The panel's own tooltip (src/ui/main.ts places it). */
+.tip {
+  position: fixed;
+  z-index: 50;
+  max-width: 240px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+  font-size: 11.5px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tip[hidden] {
+  display: none;
+}
+
+.link-chip {
+  gap: 4px;
+  max-width: 180px;
+}
+
+.link-chip .icon {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
 
 .priority-text {
@@ -914,10 +1259,6 @@ button:disabled {
   background: var(--subtle-strong);
 }
 
-.choice[aria-checked='true'] {
-  background: var(--subtle-strong);
-}
-
 .choice .lead {
   color: var(--dim);
 }
@@ -930,21 +1271,6 @@ button:disabled {
 .choice-detail {
   font-size: 11.5px;
   color: var(--dim);
-}
-
-.radio {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--dim);
-}
-
-.choice[aria-checked='true'] .radio {
-  box-shadow:
-    inset 0 0 0 1.5px var(--orca-foreground),
-    inset 0 0 0 4px var(--orca-background),
-    inset 0 0 0 7px var(--orca-foreground);
 }
 
 /* --- task text --- */
@@ -1262,6 +1588,52 @@ button:disabled {
   color: #30a46c;
 }
 
+/* Stopped without saying it is done: the person should look. */
+.agent-failed .agent-state {
+  background: color-mix(in srgb, var(--urgent) 20%, transparent);
+  color: var(--urgent);
+}
+
+.agent-stopped .agent-state {
+  background: var(--subtle-strong);
+  color: var(--dim);
+}
+
+.agent-review .agent-state {
+  background: color-mix(in srgb, var(--orca-foreground) 14%, transparent);
+  color: var(--orca-foreground);
+}
+
+/* The agent's own line about the to-do: what it did, or what it needs. */
+.agent-report {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.agent-report .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+.report-done .icon {
+  color: #30a46c;
+}
+
+.report-stuck {
+  color: var(--orca-foreground);
+}
+
+.report-stuck .icon {
+  color: var(--high);
+}
+
 /* --- long to-dos, archived ones, undo ------------------------------------------------------- */
 
 .md.folded {
@@ -1308,4 +1680,45 @@ button:disabled {
 
 .date-wrap > .field {
   padding-left: 9px;
+}
+
+/* The vault folder, in the list menu: its item shows the folder, its form sets it. */
+.menu-two {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.menu-sub {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.menu-form {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  max-width: 280px;
+}
+
+.menu-label {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.menu-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.menu-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.menu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
 }
