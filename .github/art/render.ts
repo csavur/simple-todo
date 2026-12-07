@@ -36,7 +36,14 @@ function panelPage(scene: Scene, theme: Theme): string {
   return `<!doctype html><html class="${theme.scheme}"><head><meta charset="utf-8"><style>${themeCss(theme)}${css}
     html,body{background:var(--orca-background);color:var(--orca-foreground)}
     /* Chrome lays a headless page out wider than a sidebar; the panel keeps the sidebar's width. */
-    body{width:${WIDTH}px;overflow:hidden}</style></head><body>
+    body{width:${WIDTH}px;overflow:hidden}
+    ${
+      // A still picture has no pointer: the list it names shows as pointed at.
+      scene.pointAt
+        ? `.list-row:has([data-act="list-pick"][data-value="${scene.pointAt}"]) .list-row-actions{display:flex}
+    .list-row:has([data-act="list-pick"][data-value="${scene.pointAt}"]) > .menu-item{background:var(--subtle-strong)}`
+        : ''
+    }</style></head><body>
     <div id="app">
       <div id="header">${header(state, NOW)}</div>
       <div id="composer">${composer(state)}</div>
@@ -106,7 +113,7 @@ function renderCover(pages: Record<string, string>): void {
   </style></head><body>
     <div class="copy"><img src="${icon}" alt=""><h1>Simple Todo</h1>
       <p>To-dos beside your work, handed to agents that report back.</p>
-      <div class="chips"><span>Send to agent</span><span>Reports back</span><span>Needs you</span><span>Addresses</span><span>Colors</span></div></div>
+      <div class="chips"><span>Send to agent</span><span>Reports back</span><span>Needs you</span><span>All lists</span><span>Obsidian vault</span><span>Colors</span></div></div>
     ${framed(pages.send, 560, 760, 150, '1 · Send a to-do to an agent')}
     ${framed(pages.reports, 700, 1170, 200, '2 · It reports back, and the to-do is ticked')}
   </body></html>`
@@ -130,6 +137,13 @@ const SHOWCASES = [
       { scene: 'overview', height: 860, left: 90, top: 90, caption: 'Needs you first, progress at a glance' },
       { scene: 'add', height: 560, left: 610, top: 190, caption: 'Projects and priorities in color' },
       { scene: 'colors', height: 620, left: 1130, top: 160, caption: 'Color a card' }
+    ]
+  },
+  {
+    id: 'lists',
+    panels: [
+      { scene: 'lists-menu', height: 520, left: 330, top: 200, caption: 'Every list in one menu' },
+      { scene: 'all-lists', height: 700, left: 890, top: 150, caption: 'All lists, each to-do with its list' }
     ]
   }
 ]

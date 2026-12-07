@@ -71,6 +71,10 @@ Send a to-do to an agent from its card, and it reports back: the to-do is ticked
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/overview-dark.png"><img src="assets/screenshots/overview-light.png" alt="To-dos whose agent needs you first, a progress bar, project colors and addresses" width="300"></picture><br><sub>Needs you first, progress at a glance</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/add-dark.png"><img src="assets/screenshots/add-light.png" alt="The new to-do form with its project picker open, each project in its color" width="300"></picture><br><sub>Projects and priorities in color</sub><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/colors-dark.png"><img src="assets/screenshots/colors-light.png" alt="A card color picker open over cards tinted violet, aqua and yellow" width="300"></picture><br><sub>Color a card</sub></td>
   </tr>
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/lists-menu-dark.png"><img src="assets/screenshots/lists-menu-light.png" alt="The list menu: All lists, each list with its rename, default project and delete, and the Obsidian vault folder" width="300"></picture><br><sub>Every list in one menu</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/all-lists-dark.png"><img src="assets/screenshots/all-lists-light.png" alt="Every list together, each card led by the list it is in" width="300"></picture><br><sub>All lists</sub></td>
+  </tr>
 </table>
 
 The pictures follow your light or dark setting.
