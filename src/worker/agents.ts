@@ -29,7 +29,10 @@ function agentsByPane(ps: unknown): Map<string, { kind: string | null; name: str
   return byPane
 }
 
-async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promise<AgentOption[]> {
+/** The workspace id `projects.list` gives a workspace of this Orca, from the CLI's id and its folder. */
+export type LocalWorkspaceId = (worktreeId: string | null, path: string | null) => string | null
+
+async function listRuntimeAgents(cli: OrcaCli, environment?: Environment, localId?: LocalWorkspaceId): Promise<AgentOption[]> {
   const flag = environment ? [`--environment=${environment.id}`] : []
   // The terminal list names an agent only while Orca recognises its program on screen; an agent
   // that has finished a turn and sits idle reads as a plain terminal there. The per-pane report
@@ -45,7 +48,7 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
     if (!terminal || typeof terminal !== 'object') {
       continue
     }
-    const { handle, title, agentIdentity, worktreeId, connected, writable, orphaned, tabId, leafId } =
+    const { handle, title, agentIdentity, worktreeId, worktreePath, connected, writable, orphaned, tabId, leafId } =
       terminal as Record<string, unknown>
     const terminalId = text(handle)
     const pane = byPane.get(`${tabId}:${leafId}`)
@@ -58,7 +61,9 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
       terminalId,
       title: text(title) ?? pane?.name ?? agent,
       agent,
-      workspaceId: text(worktreeId),
+      // A paired server's CLI ids are the ones its projects list; this Orca's workspaces are listed
+      // by the host, under other ids.
+      workspaceId: environment || !localId ? text(worktreeId) : localId(text(worktreeId), text(worktreePath)),
       ...(environment ? { environment } : {})
     })
   }
@@ -68,7 +73,8 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
 /** Every running agent. A paired server that cannot be reached is skipped and reported to `log`. */
 export async function listAgents(
   cli: OrcaCli,
-  log: (message: string) => void
+  log: (message: string) => void,
+  localId?: LocalWorkspaceId
 ): Promise<AgentOption[]> {
   const failure = (where: string) => (error: unknown) => {
     log(`could not list agents ${where}: ${error instanceof Error ? error.message : error}`)
@@ -79,7 +85,7 @@ export async function listAgents(
     return [] as Environment[]
   })
   const lists = await Promise.all([
-    listRuntimeAgents(cli).catch(failure('on this Orca')),
+    listRuntimeAgents(cli, undefined, localId).catch(failure('on this Orca')),
     ...environments.map((environment) =>
       listRuntimeAgents(cli, environment).catch(failure(`on ${environment.name}`))
     )

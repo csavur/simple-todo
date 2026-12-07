@@ -7,6 +7,7 @@ import {
   agentPlace,
   canSend,
   cleanTitle,
+  agentsFor,
   countsOf,
   currentList,
   DEFAULT_PREFS,
@@ -20,6 +21,7 @@ import {
   nudgeTodo,
   NEW_AGENT,
   NO_PROJECT,
+  sendProjects,
   parseDraft,
   parsePrefs,
   patchTodo,
@@ -190,7 +192,7 @@ test('names workspaces and where agents run', () => {
   assert.equal(agentPlace([], agents[0]), 'claude')
 })
 
-test('sending starts in the task\'s project and prefers agents already there', () => {
+test('sending starts in the task\'s project and offers only the agents working there', () => {
   const start = startSend(projects, seed[2])
   assert.deepEqual(start, { agents: null, target: NEW_AGENT, workspace: '|web-main', busy: false })
   assert.equal(canSend(projects, start), false)
@@ -201,10 +203,16 @@ test('sending starts in the task\'s project and prefers agents already there', (
   assert.equal(canSend([], none), false)
 
   const some = withAgents(projects, start, agents, seed[2])
-  assert.deepEqual(some.agents?.map((agent) => agent.title), ['Fix login', 'Tune queries', 'Rotate keys'])
-  assert.equal(some.target, '|t2')
-  assert.equal(canSend(projects, some), true)
-  assert.equal(canSend(projects, { ...some, busy: true }), false)
+  assert.deepEqual(some.agents?.map((agent) => agent.title), ['Fix login'])
+  // A task with no project, or one typed by hand, can go to any agent.
+  assert.deepEqual(agentsFor(projects, agents, seed[3]).map((agent) => agent.title), ['Tune queries', 'Fix login', 'Rotate keys'])
+  assert.deepEqual(agentsFor(projects, agents, seed[0]).map((agent) => agent.title), ['Tune queries', 'Fix login', 'Rotate keys'])
+  assert.deepEqual(sendProjects(projects, seed[2]).map((project) => project.name), ['web'])
+  assert.equal(sendProjects(projects, seed[3]), projects)
+  // Nothing is picked for the person: the agent they click is where it goes.
+  assert.equal(some.target, NEW_AGENT)
+  assert.equal(canSend(projects, { ...some, target: '|t2' }), true)
+  assert.equal(canSend(projects, { ...some, target: '|t2', busy: true }), false)
   assert.equal(canSend(projects, { ...some, target: '|gone' }), false)
   // No Orca project for the task: the first workspace Orca lists.
   assert.equal(startSend(projects, seed[3]).workspace, '|api-main')

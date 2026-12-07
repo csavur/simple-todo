@@ -47,6 +47,11 @@
         "key": "Mod+Alt+Slash"
       }
     ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "statusBarItems": [
       {
         "id": "open",
@@ -66,11 +71,11 @@
         "placeholder": "Work on this and report back when done:"
       },
       {
-        "key": "autoComplete",
-        "title": "Mark a to-do done when its agent finishes",
-        "description": "When the agent a to-do was sent to has worked and then finished, mark the to-do done.",
+        "key": "completeOnReport",
+        "title": "Tick a to-do when its agent reports it done",
+        "description": "A to-do sent to an agent on this machine asks the agent to report when it is done or stuck. With this on, a done report ticks the to-do; off, the card shows the report and you tick it. An agent that stops without reporting is shown for review either way.",
         "type": "boolean",
-        "default": false
+        "default": true
       },
       {
         "key": "agentSkill",

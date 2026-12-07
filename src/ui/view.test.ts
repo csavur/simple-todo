@@ -6,7 +6,7 @@ import { DEFAULT_PREFS, EMPTY_FORM, formOf, initialState, NEW_AGENT, startSend, 
 import { matchSlash } from '../core/slash.ts'
 import { dayOf } from '../core/todos.ts'
 import { addDays } from '../core/transfer.ts'
-import { ageOf, composer, filterPopover, header, isLong, list, listsPopover, slashMenu, summary, toast } from './view.ts'
+import { agentStatus, ageOf, composer, filterPopover, header, isLong, list, listsPopover, slashMenu, summary, toast } from './view.ts'
 
 const NOW = 10 * 24 * 60 * 60_000
 const minutes = (n: number) => NOW - n * 60_000
@@ -201,6 +201,16 @@ test('a done row can be reopened', () => {
   const html = list(stateOf({ prefs: { ...DEFAULT_PREFS, view: 'done' } }), NOW, KINDS)
   assert.ok(html.includes('<li class="row priority-none done"'))
   assert.ok(html.includes('aria-label="Reopen &quot;Ship it&quot;"'))
+  // Only an open to-do has a button to send it to an agent.
+  assert.ok(!html.includes('data-act="send"'))
+})
+
+test('an open row has a button to send it to an agent, pressed while sending', () => {
+  const html = list(stateOf({}), NOW, KINDS)
+  assert.ok(html.includes('aria-label="Send &quot;Write docs&quot; to an agent" data-id="a" aria-expanded="false"'))
+  assert.equal(count(html, 'data-act="send"'), 3)
+  const sending = list(stateOf({ row: { kind: 'send', id: 'c', send: startSend(projects, seed[2]) } }), NOW, KINDS)
+  assert.ok(sending.includes('data-act="send" title="Send &quot;Fix login&quot; to an agent" aria-label="Send &quot;Fix login&quot; to an agent" data-id="c" aria-expanded="true"'))
 })
 
 test('a row\'s menu offers its actions, and opening the project only for an Orca project', () => {
@@ -235,27 +245,36 @@ test('a row can be edited in place, asked about before deleting, and offer its w
   assert.ok(jumping.includes('web (main)'))
 })
 
-test('sending lists running agents and, for a new one, the agent and workspace', () => {
+test('the agent button pops up the running agents and a new one to start', () => {
   const start = startSend(projects, seed[2])
   const loading = list(stateOf({ row: { kind: 'send', id: 'c', send: start } }), NOW, KINDS)
-  assert.ok(loading.includes('Looking for agents'))
+  assert.ok(loading.includes('class="popover row-popover send-popover"') && loading.includes('Looking for agents'))
 
   const agents = [{ terminalId: 't1', title: 'Fix login', agent: 'codex', workspaceId: 'web-fix' }]
   const send = withAgents(projects, start, agents, seed[2])
   const running = list(stateOf({ row: { kind: 'send', id: 'c', send } }), NOW, KINDS)
-  assert.ok(running.includes('aria-checked="true" data-act="send-target" data-value="|t1"'))
+  // The popup sits with the card's buttons, not under the card.
+  assert.ok(/class="row-actions anchor">[\s\S]*send-popover[\s\S]*<\/div>\s*<\/li>/.test(running))
+  assert.ok(running.includes('data-act="send-to" data-id="c" data-value="|t1" >'))
   assert.ok(running.includes('codex · web / fix-login'))
-  assert.ok(!running.includes('data-input="send-workspace"'))
-  assert.ok(running.includes('data-act="send-submit" data-id="c" >Send</button>'))
+  assert.ok(running.includes('<option value="|web-main" selected>'))
+  assert.ok(running.includes('<option value="claude" selected>Claude Code</option>'))
+  assert.ok(running.includes('data-act="send-to" data-id="c" data-value="new" >Start a new agent</button>'))
 
-  const fresh = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: NEW_AGENT } } }), NOW, KINDS)
-  assert.ok(fresh.includes('<option value="|web-main" selected>'))
-  assert.ok(fresh.includes('<option value="claude" selected>Claude Code</option>'))
+  assert.ok(running.includes('Send to an agent in web'))
+  const idle = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, agents: [] } } }), NOW, KINDS)
+  assert.ok(idle.includes('No agent is running in web.'))
+  // A to-do without an Orca project can go anywhere.
+  const loose = list(stateOf({ row: { kind: 'send', id: 'd', send: { ...startSend(projects, seed[3]), agents: [] } } }), NOW, KINDS)
+  assert.ok(loose.includes('>Send to an agent<') && loose.includes('No agent is running.'))
+  const nowhere = list(stateOf({ projects: [], row: { kind: 'send', id: 'c', send: { ...send, agents: [] } } }), NOW, KINDS)
+  assert.ok(nowhere.includes('no workspace') && !nowhere.includes('data-value="new"'))
 
-  const nowhere = list(stateOf({ projects: [], row: { kind: 'send', id: 'c', send: { ...send, agents: [], target: NEW_AGENT } } }), NOW, KINDS)
-  assert.ok(nowhere.includes('no workspace') && nowhere.includes('data-id="c" disabled>Send'))
-  const busy = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, busy: true } } }), NOW, KINDS)
-  assert.ok(busy.includes('disabled>Sending…'))
+  const busy = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: '|t1', busy: true } } }), NOW, KINDS)
+  assert.ok(busy.includes('data-value="|t1" disabled>') && busy.includes('Sending…'))
+  assert.ok(busy.includes('data-value="new" disabled>Start a new agent'))
+  const starting = list(stateOf({ row: { kind: 'send', id: 'c', send: { ...send, target: NEW_AGENT, busy: true } } }), NOW, KINDS)
+  assert.ok(starting.includes('disabled>Starting…'))
 })
 
 test('a card shows tags, the due day, progress on its task boxes, and where it was sent', () => {
@@ -277,11 +296,67 @@ test('a card shows tags, the due day, progress on its task boxes, and where it w
   assert.ok(html.includes('class="meta-item due due-soon"') && html.includes('Tomorrow'))
   assert.ok(html.includes('class="meta-item due due-overdue"') && html.includes('2d overdue'))
   assert.ok(html.includes('title="1 of 3 done"') && html.includes('style="width:33%"') && html.includes('1/3'))
-  assert.ok(html.includes('class="meta-item agent agent-working" title="Sent to Fix &lt;it&gt;"'))
+  // A click on the agent goes to it.
+  assert.ok(html.includes('class="meta-item agent agent-working" type="button" data-act="agent-open" data-id="x" title="Go to Fix &lt;it&gt;"'))
   assert.ok(html.includes('<span class="agent-state">working</span>'))
   // An agent that was idle when it got the to-do is not reported as finished.
-  assert.ok(html.includes('class="meta-item agent" title="Sent to Idle"'))
+  assert.ok(html.includes('class="meta-item agent" type="button" data-act="agent-open" data-id="y" title="Go to Idle"'))
   assert.ok(html.includes('from an agent'))
+})
+
+test('a card shows its address to copy, and chips for the issues, pull requests and pages it names', () => {
+  const todos: Todo[] = [
+    {
+      id: 'x',
+      ref: 'WEB-12',
+      text: 'Fix it, see acme/web#42 and https://github.com/acme/web/pull/7 or [docs](https://www.example.com/a?b=1&c=2)\n`not/this#1`',
+      done: false,
+      createdAt: NOW
+    }
+  ]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.includes('class="meta-item ref" type="button" data-act="copy-ref" data-value="WEB-12" title="Copy WEB-12">WEB-12</button>'))
+  assert.ok(html.includes('data-href="https://github.com/acme/web/issues/42"'))
+  assert.ok(html.includes('<span class="truncate">acme/web#42</span>'))
+  assert.ok(html.includes('<span class="truncate">acme/web#7</span>'))
+  assert.ok(html.includes('<span class="truncate">example.com</span>'))
+  assert.ok(!html.includes('not/this#1</span>'))
+  // The menu copies the to-do for an agent.
+  assert.ok(list(stateOf({ todos, row: { kind: 'menu', id: 'x' } }), NOW, KINDS).includes('data-act="copy-handoff" data-id="x"'))
+})
+
+test('a card says what its agent reported, and asks for a review when it stopped without a word', () => {
+  const link = { terminalId: 't1', title: 'Fixer', sentAt: NOW, started: true }
+  const sent = (agent: Todo['agent'], done = false): Todo => ({ id: 'a', text: 'Fix it', done, createdAt: NOW, agent })
+  const status = (agent: Todo['agent'], done = false) => agentStatus(sent(agent, done))
+
+  assert.equal(status(undefined), null)
+  assert.equal(status({ ...link, started: false }), null)
+  assert.deepEqual(status({ ...link, state: 'working' }), { label: 'working', tone: 'working' })
+  assert.deepEqual(status({ ...link, state: 'blocked' }), { label: 'needs you', tone: 'blocked' })
+  // Stopped: the person checks, unless they already ticked it.
+  assert.deepEqual(status({ ...link, state: 'done' }), { label: 'review', tone: 'review' })
+  assert.deepEqual(status({ ...link, state: 'done' }, true), { label: 'finished', tone: 'done' })
+  assert.equal(status({ ...link, started: false, state: 'done' }), null)
+  // The agent's report says more than its terminal.
+  const done = { kind: 'done' as const, text: 'Fixed <it>', at: NOW }
+  const stuck = { kind: 'stuck' as const, text: 'Needs the key', at: NOW }
+  assert.deepEqual(status({ ...link, state: 'done', report: done }), { label: 'reported done', tone: 'done' })
+  assert.deepEqual(status({ ...link, state: 'done', report: stuck }), { label: 'stuck', tone: 'blocked' })
+  // Answered and back at work.
+  assert.deepEqual(status({ ...link, state: 'working', report: stuck }), { label: 'working', tone: 'working' })
+  // How Orca says the run ended.
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'failure' }), { label: 'failed', tone: 'failed' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'interruption' }), { label: 'stopped', tone: 'stopped' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'cancellation' }), { label: 'stopped', tone: 'stopped' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'success' }), { label: 'review', tone: 'review' })
+  assert.deepEqual(status({ ...link, state: 'done', outcome: 'failure', report: done }), { label: 'reported done', tone: 'done' })
+
+  const html = list(stateOf({ todos: [sent({ ...link, state: 'done', report: done }, false)] }), NOW, KINDS)
+  assert.ok(html.includes('class="agent-report report-done" title="What Fixer reported"'))
+  assert.ok(html.includes('<span>Fixed &lt;it&gt;</span>'))
+  const review = list(stateOf({ todos: [sent({ ...link, state: 'done' })] }), NOW, KINDS)
+  assert.ok(review.includes('agent-review') && review.includes('It stopped without reporting') && !review.includes('agent-report'))
 })
 
 test('a long to-do is folded until it is opened', () => {

@@ -228,7 +228,7 @@ export const NEW_AGENT = 'new'
 export interface SendState {
   /** null while the worker is asked. */
   agents: AgentOption[] | null
-  /** NEW_AGENT or an `agentKey`. */
+  /** Where it was last sent, while that is under way: NEW_AGENT or an `agentKey`. */
   target: string
   /** The `workspaceKey` of where a new agent starts; empty when there is none to offer. */
   workspace: string
@@ -419,6 +419,7 @@ function matchesSearch(todo: Todo, query: string): boolean {
   return (
     !needle ||
     todo.text.toLowerCase().includes(needle) ||
+    (todo.ref ?? '').toLowerCase() === needle ||
     (todo.project ?? '').toLowerCase().includes(needle) ||
     (todo.tags ?? []).some((tag) => tag.toLowerCase().includes(needle))
   )
@@ -601,23 +602,30 @@ export function agentPlace(projects: readonly OrcaProject[], agent: AgentOption)
   return [agent.agent, where, agent.environment?.name].filter(Boolean).join(' · ')
 }
 
-/** Agents already working in the task's project first: they are the likeliest target. */
+/** The Orca project a task is tagged with; none for a name typed by hand or no project. */
+export function projectOfTodo(projects: readonly OrcaProject[], todo: Todo): OrcaProject | undefined {
+  return todo.project ? projects.find((project) => project.name === todo.project) : undefined
+}
+
+/** Where a task can be sent: only its own Orca project when it has one, else any. */
+export function sendProjects(projects: readonly OrcaProject[], todo: Todo): readonly OrcaProject[] {
+  const own = projectOfTodo(projects, todo)
+  return own ? [own] : projects
+}
+
+/** The agents a task can go to: those working in its Orca project when it has one, else all. */
 export function agentsFor(
   projects: readonly OrcaProject[],
   agents: readonly AgentOption[],
   todo: Todo
 ): AgentOption[] {
-  const rank = (agent: AgentOption) => (projectOfAgent(projects, agent)?.name === todo.project ? 0 : 1)
-  return agents
-    .map((agent, index) => ({ agent, index }))
-    .sort((a, b) => rank(a.agent) - rank(b.agent) || a.index - b.index)
-    .map(({ agent }) => agent)
+  const own = projectOfTodo(projects, todo)
+  return own ? agents.filter((agent) => projectOfAgent(projects, agent) === own) : [...agents]
 }
 
-/** Where sending a task starts: the first running agent, else a new one in the task's project. */
+/** Where sending a task starts: a new agent would start in the task's project. */
 export function startSend(projects: readonly OrcaProject[], todo: Todo): SendState {
-  const own = projects.find((project) => project.name === todo.project)
-  const first = (own ?? projects[0])?.workspaces[0]
+  const first = sendProjects(projects, todo)[0]?.workspaces[0]
   return { agents: null, target: NEW_AGENT, workspace: first ? workspaceKey(first) : '', busy: false }
 }
 
@@ -627,11 +635,10 @@ export function withAgents(
   agents: readonly AgentOption[],
   todo: Todo
 ): SendState {
-  const ordered = agentsFor(projects, agents, todo)
-  return { ...send, agents: ordered, target: ordered.length > 0 ? agentKey(ordered[0]) : NEW_AGENT }
+  return { ...send, agents: agentsFor(projects, agents, todo) }
 }
 
-/** Whether the send form names somewhere the task can go. */
+/** Whether the task can go where `target` names. */
 export function canSend(projects: readonly OrcaProject[], send: SendState): boolean {
   if (send.busy || send.agents === null) {
     return false

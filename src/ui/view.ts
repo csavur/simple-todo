@@ -2,6 +2,7 @@
 // DOM, so every region is unit-tested in Node. Whatever comes from a task or from Orca is
 // escaped; controls say what they do with `data-act` (a click) or `data-input` (a value), which
 // src/ui/main.ts turns into state changes.
+import { linksOf, type LinkKind } from '../core/links.ts'
 import { escapeHtml, renderMarkdown } from '../core/markdownHtml.ts'
 import type { SlashCommand } from '../core/slash.ts'
 import {
@@ -33,6 +34,8 @@ import {
   NEW_AGENT,
   NO_PROJECT,
   projectChoices,
+  projectOfTodo,
+  sendProjects,
   SORT_LABELS,
   SORTS,
   visibleTodos,
@@ -81,8 +84,13 @@ const ICONS = {
   move: '<path d="M4 12h14M13 7l5 5-5 5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
   branch:
-    '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-7 2.5-11.5 5.5"/>'
+    '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-7 2.5-11.5 5.5"/>',
+  pr: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5"/>',
+  issue: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
 } as const
+
+const LINK_ICONS: Record<LinkKind, IconName> = { issue: 'issue', pr: 'pr', link: 'link' }
 
 export type IconName = keyof typeof ICONS
 
@@ -395,6 +403,7 @@ function menu(state: UiState, todo: Todo): string {
   }
   return `<div class="popover row-popover" role="menu">
     ${item('send', 'agent', 'Send to agent')}
+    ${item('copy-handoff', 'copy', 'Copy for agent')}
     ${item('edit', 'edit', 'Edit')}
     ${jumpable ? item('jump', 'external', 'Open project') : ''}
     <div class="menu-rule"></div>
@@ -422,50 +431,52 @@ function moveSection(state: UiState, todo: Todo): string {
   </div>`
 }
 
-function agentChoice(state: UiState, agent: AgentOption, send: SendState): string {
+/** A running agent: picking it sends the to-do there at once. */
+function agentItem(state: UiState, todo: Todo, agent: AgentOption, send: SendState): string {
   const key = agentKey(agent)
-  const on = send.target === key
-  return `<button class="choice" type="button" role="radio" aria-checked="${on}" data-act="send-target" data-value="${e(key)}">
-    <span class="radio"></span>
-    <span class="grow"><span class="choice-title truncate">${e(agent.title)}</span><span class="choice-detail truncate">${e(agentPlace(state.projects, agent))}</span></span>
+  const sending = send.busy && send.target === key
+  return `<button class="menu-item agent-item" type="button" role="menuitem" data-act="send-to" data-id="${e(todo.id)}" data-value="${e(key)}" ${send.busy ? 'disabled' : ''}>
+    ${icon('agent', 'lead')}
+    <span class="grow"><span class="choice-title truncate">${e(sending ? 'Sending…' : agent.title)}</span><span class="choice-detail truncate">${e(agentPlace(state.projects, agent))}</span></span>
   </button>`
 }
 
-function sendSection(state: UiState, todo: Todo, send: SendState, agentKinds: readonly { value: string; label: string }[]): string {
+/** The popup of the card's agent button: the agents running now, then a new one to start. */
+function sendPopover(state: UiState, todo: Todo, send: SendState, agentKinds: readonly { value: string; label: string }[]): string {
+  const own = projectOfTodo(state.projects, todo)
+  const head = `<div class="menu-head"><span class="menu-title">${own ? `Send to an agent in ${e(own.name)}` : 'Send to an agent'}</span></div>`
   if (send.agents === null) {
-    return `<div class="section"><div class="muted loading">Looking for agents…</div></div>`
+    return `<div class="popover row-popover send-popover" role="menu" aria-label="Send to an agent">${head}<div class="muted loading send-note">Looking for agents…</div></div>`
   }
-  const toNew = send.target === NEW_AGENT
-  const workspaces = workspaceOptions(state.projects)
-  const newAgent = `<button class="choice" type="button" role="radio" aria-checked="${toNew}" data-act="send-target" data-value="${NEW_AGENT}">
-      <span class="radio"></span>
-      <span class="grow"><span class="choice-title">A new agent</span><span class="choice-detail">Starts in a workspace you pick</span></span>
-    </button>`
-  const newFields = !toNew
-    ? ''
-    : workspaces.length === 0
-      ? `<div class="muted">Orca listed no workspace to start an agent in.</div>`
-      : `<div class="form-row">
-          <label class="select-wrap grow">${icon('agent', 'lead')}
+  // A to-do of an Orca project goes only to that project's agents and workspaces.
+  const workspaces = workspaceOptions(sendProjects(state.projects, todo))
+  const running =
+    send.agents.length > 0
+      ? send.agents.map((agent) => agentItem(state, todo, agent, send)).join('')
+      : `<div class="muted send-note">${own ? `No agent is running in ${e(own.name)}.` : 'No agent is running.'}</div>`
+  const starting = send.busy && send.target === NEW_AGENT
+  const fresh =
+    workspaces.length === 0
+      ? `<div class="muted send-note">Orca listed no workspace to start an agent in.</div>`
+      : `<div class="send-new">
+          <label class="select-wrap">${icon('agent', 'lead')}
             <select class="field select" data-input="send-agent" aria-label="Agent">
               ${agentKinds.map((kind) => option(kind.value, kind.label, state.prefs.agentKind === kind.value)).join('')}
             </select>${icon('chevron', 'caret')}
           </label>
-          <label class="select-wrap grow">${icon('folder', 'lead')}
+          <label class="select-wrap">${icon('folder', 'lead')}
             <select class="field select" data-input="send-workspace" aria-label="Workspace">
               ${workspaces.map((w) => option(w.value, w.label, send.workspace === w.value)).join('')}
             </select>${icon('chevron', 'caret')}
           </label>
+          <button class="button primary" type="button" data-act="send-to" data-id="${e(todo.id)}" data-value="${NEW_AGENT}" ${canSend(state.projects, { ...send, target: NEW_AGENT }) ? '' : 'disabled'}>${starting ? 'Starting…' : 'Start a new agent'}</button>
         </div>`
-  return `<div class="section">
-    <div class="section-title">Send to</div>
-    <div class="choices" role="radiogroup">${send.agents.map((agent) => agentChoice(state, agent, send)).join('')}${newAgent}</div>
-    ${newFields}
-    <div class="form-actions">
-      <span class="grow"></span>
-      <button class="button ghost" type="button" data-act="row-close">Cancel</button>
-      <button class="button primary" type="button" data-act="send-submit" data-id="${e(todo.id)}" ${canSend(state.projects, send) ? '' : 'disabled'}>${send.busy ? 'Sending…' : 'Send'}</button>
-    </div>
+  return `<div class="popover row-popover send-popover" role="menu" aria-label="Send to an agent">
+    ${head}
+    ${running}
+    <div class="menu-rule"></div>
+    <div class="menu-head"><span class="menu-title">New agent</span></div>
+    ${fresh}
   </div>`
 }
 
@@ -501,6 +512,57 @@ const AGENT_STATE_LABELS: Record<AgentState, string> = {
   gone: 'closed'
 }
 
+/**
+ * What the card says about the agent a to-do was sent to, and the tone to say it in. The agent's
+ * own report comes first. An agent that stopped without one is not taken at its word: the to-do
+ * is left for the person to review. Null while there is nothing to say yet.
+ */
+export function agentStatus(todo: Todo): { label: string; tone: string } | null {
+  const agent = todo.agent
+  if (!agent) {
+    return null
+  }
+  // Stuck holds until the agent is at work again, after the person has answered it.
+  if (agent.report?.kind === 'stuck' && agent.state !== 'working') {
+    return { label: 'stuck', tone: 'blocked' }
+  }
+  if (agent.report?.kind === 'done') {
+    return { label: 'reported done', tone: 'done' }
+  }
+  if (!agent.state) {
+    return null
+  }
+  if (agent.state === 'done') {
+    // Idle when it got the to-do reads as done: only an agent seen at work has stopped since.
+    if (!agent.started) {
+      return null
+    }
+    if (todo.done) {
+      return { label: 'finished', tone: 'done' }
+    }
+    // How the run ended, when Orca said: a failed or cut-short run is not one to review as done.
+    if (agent.outcome === 'failure') {
+      return { label: 'failed', tone: 'failed' }
+    }
+    if (agent.outcome === 'cancellation' || agent.outcome === 'interruption') {
+      return { label: 'stopped', tone: 'stopped' }
+    }
+    return { label: 'review', tone: 'review' }
+  }
+  return { label: AGENT_STATE_LABELS[agent.state], tone: agent.state }
+}
+
+/** What pointing at the agent on a card says: where clicking goes, and what its state means. */
+function agentTitle(title: string, tone: string | undefined): string {
+  const why: Record<string, string> = {
+    review: 'It stopped without reporting: check its work, then tick the to-do.',
+    failed: 'Its run failed.',
+    stopped: 'Its run was stopped before it finished.',
+    blocked: 'It needs you.'
+  }
+  return [`Go to ${title}`, tone ? why[tone] : undefined].filter(Boolean).join('. ')
+}
+
 /** A to-do longer than this is folded to a preview until it is opened. */
 const FOLD_LINES = 8
 const FOLD_CHARS = 480
@@ -526,8 +588,8 @@ export function row(
   const progress = taskProgress(todo.text)
   const due = todo.due && !todo.done ? dueStatus(todo.due, today) : null
   const agent = todo.agent
-  // While an agent is still on it, say what the agent is doing; once it is gone, only that it was sent.
-  const agentState = agent?.state && !(agent.state === 'done' && !agent.started) ? agent.state : null
+  const status = agentStatus(todo)
+  const report = agent?.report?.text ? agent.report : null
   const meta = [
     priority === 'none'
       ? ''
@@ -541,21 +603,24 @@ export function row(
     todo.project ? `<span class="meta-item">${icon('folder')}<span class="truncate">${e(todo.project)}</span></span>` : '',
     ...(todo.tags ?? []).map((tag) => `<button class="chip" type="button" data-act="tag" data-value="${e(tag)}" title="Show only #${e(tag)}">#${e(tag)}</button>`),
     agent
-      ? `<span class="meta-item agent${agentState ? ` agent-${agentState}` : ''}" title="Sent to ${e(agent.title)}">${icon('agent')}<span class="truncate">${e(agent.title)}</span>${agentState ? `<span class="agent-state">${AGENT_STATE_LABELS[agentState]}</span>` : ''}</span>`
+      ? `<button class="meta-item agent${status ? ` agent-${status.tone}` : ''}" type="button" data-act="agent-open" data-id="${e(todo.id)}" title="${e(agentTitle(agent.title, status?.tone))}">${icon('agent')}<span class="truncate">${e(agent.title)}</span>${status ? `<span class="agent-state">${status.label}</span>` : ''}</button>`
       : '',
+    ...linksOf(todo.text).map(
+      (link) =>
+        `<button class="chip link-chip" type="button" data-act="link" data-href="${e(link.href)}" title="${e(link.href)}">${icon(LINK_ICONS[link.kind])}<span class="truncate">${e(link.label)}</span></button>`
+    ),
     todo.origin === 'agent' ? `<span class="meta-item" title="Added through the agent inbox">${icon('agent')}from an agent</span>` : '',
-    `<span class="meta-item">${icon('clock')}${ageOf(todo.createdAt, now)}</span>`
+    `<span class="meta-item">${icon('clock')}${ageOf(todo.createdAt, now)}</span>`,
+    todo.ref ? `<button class="meta-item ref" type="button" data-act="copy-ref" data-value="${e(todo.ref)}" title="Copy ${e(todo.ref)}">${e(todo.ref)}</button>` : ''
   ].join('')
   const below =
-    action?.kind === 'send'
-      ? sendSection(state, todo, action.send, agentKinds)
-      : action?.kind === 'jump'
-        ? jumpSection(state, todo)
-        : action?.kind === 'move'
-          ? moveSection(state, todo)
-          : action?.kind === 'delete'
-            ? deleteSection(todo)
-            : ''
+    action?.kind === 'jump'
+      ? jumpSection(state, todo)
+      : action?.kind === 'move'
+        ? moveSection(state, todo)
+        : action?.kind === 'delete'
+          ? deleteSection(todo)
+          : ''
   const long = isLong(todo.text)
   const folded = long && !state.expanded.includes(todo.id)
   const classes = ['row', `priority-${priority}`, todo.done ? 'done' : '', archived ? 'archived' : '', action ? 'active' : '']
@@ -567,11 +632,14 @@ export function row(
       <div class="md${folded ? ' folded' : ''}">${renderMarkdown(todo.text, { boxId: todo.id, readOnly: archived })}</div>
       ${long ? `<button class="text-button fold-toggle" type="button" data-act="fold" data-id="${e(todo.id)}">${folded ? 'Show more' : 'Show less'}</button>` : ''}
       <div class="meta">${meta}</div>
+      ${report ? `<div class="agent-report report-${report.kind}" title="What ${e(agent?.title ?? 'the agent')} reported">${icon(report.kind === 'done' ? 'circleCheck' : 'agent')}<span>${e(report.text)}</span></div>` : ''}
     </div>
     <div class="row-actions anchor">
+      ${archived || todo.done ? '' : iconButton('send', 'agent', `Send "${title}" to an agent`, `data-id="${e(todo.id)}" aria-expanded="${action?.kind === 'send'}"`)}
       ${archived ? '' : iconButton('done', todo.done ? 'undo' : 'check', `${todo.done ? 'Reopen' : 'Mark done'} "${title}"`, `data-id="${e(todo.id)}"`)}
       ${iconButton('menu', 'more', `Actions for "${title}"`, `data-id="${e(todo.id)}" aria-expanded="${action?.kind === 'menu'}"`)}
       ${action?.kind === 'menu' ? menu(state, todo) : ''}
+      ${action?.kind === 'send' ? sendPopover(state, todo, action.send, agentKinds) : ''}
     </div>
     ${below}
   </li>`

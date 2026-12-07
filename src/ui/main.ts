@@ -4,6 +4,7 @@
 import { completeTaskBox, continueList } from '../core/markdown.ts'
 import { toggleTaskBox } from '../core/markdownHtml.ts'
 import { applySlash, matchSlash, slashQuery } from '../core/slash.ts'
+import { parseRefState, REFS_KEY, withRefs, type RefState } from '../core/refs.ts'
 import { dayOf, parseTodos } from '../core/todos.ts'
 import { exportJson, exportMarkdown, importFile, inboxInstructions } from '../core/transfer.ts'
 import { DEFAULT_LIST, PRIORITIES, TODOS_KEY, type Priority, type Todo } from '../core/types.ts'
@@ -282,9 +283,19 @@ function save(key: string, value: unknown): void {
   })
 }
 
+/** Where the address series stand, as last read from storage or given here. */
+let refState: RefState = { prefixes: {}, next: {} }
+
+/** Stores the list, with an address on each new to-do; the series are stored first, so a number
+ *  is skipped rather than given twice should the list fail to store. */
 function setTodos(todos: Todo[]): void {
-  state.todos = todos
-  save(TODOS_KEY, todos)
+  const given = withRefs(todos, refState)
+  if (given.changed) {
+    refState = given.state
+    save(REFS_KEY, refState)
+  }
+  state.todos = given.todos
+  save(TODOS_KEY, state.todos)
 }
 
 function setPrefs(patch: Partial<Prefs>): void {
@@ -406,7 +417,9 @@ async function submitSend(todo: Todo): Promise<void> {
           orca.plugin.request('agent.launch', {
             ...workspaceRef(workspace),
             agent: state.prefs.agentKind,
-            prompt: todo.text
+            prompt: todo.text,
+            todoId: todo.id,
+            title: AGENT_KINDS.find((candidate) => candidate.value === state.prefs.agentKind)?.label ?? state.prefs.agentKind
           })
         )
       : agent
@@ -414,7 +427,11 @@ async function submitSend(todo: Todo): Promise<void> {
             orca.plugin.request('agent.send', {
               terminalId: agent.terminalId,
               ...(agent.environment ? { environmentId: agent.environment.id } : {}),
-              prompt: todo.text
+              prompt: todo.text,
+              todoId: todo.id,
+              title: agent.title,
+              workspaceId: agent.workspaceId,
+              agent: agent.agent
             })
           )
         : { ok: false, error: 'That agent is no longer listed.' }
@@ -429,22 +446,7 @@ async function submitSend(todo: Todo): Promise<void> {
     showToast('danger', `Could not send the to-do: ${outcome.error}`)
     return
   }
-  // Remember who has it, so the card can show what that agent is doing.
-  const terminalId = toNew ? outcome.terminalId : agent?.terminalId
-  const environmentId = toNew ? workspace?.environment?.id : agent?.environment?.id
-  if (terminalId) {
-    const kind = AGENT_KINDS.find((candidate) => candidate.value === state.prefs.agentKind)
-    setTodos(
-      patchTodo(state.todos, todo.id, {
-        agent: {
-          terminalId,
-          ...(environmentId ? { environmentId } : {}),
-          title: toNew ? (kind?.label ?? state.prefs.agentKind) : (agent?.title ?? 'Agent'),
-          sentAt: Date.now()
-        }
-      })
-    )
-  }
+  // The worker has recorded the agent on the to-do; the card follows it from storage.
   if (stillOpen) {
     state.row = null
   }
@@ -706,6 +708,31 @@ async function copyText(text: string): Promise<boolean> {
     const copied = document.execCommand('copy')
     area.remove()
     return copied
+  }
+}
+
+/** Copies a to-do as an agent would get it, with how to report back. */
+async function copyHandoff(todo: Todo): Promise<void> {
+  state.row = null
+  render(['list'])
+  const outcome = await ask(orca.plugin.request('handoff.text', { todoId: todo.id }))
+  if (!outcome.ok) {
+    showToast('danger', `Could not copy: ${outcome.error}`)
+    return
+  }
+  const copied = await copyText(outcome.text)
+  showToast(copied ? 'success' : 'danger', copied ? 'Copied. Paste it to an agent.' : 'Could not copy to the clipboard.')
+}
+
+/** Goes to the agent a to-do was sent to: its terminal, its resumed session, or its workspace. */
+async function openAgent(todo: Todo): Promise<void> {
+  const outcome = await ask(orca.plugin.request('agent.open', { todoId: todo.id }))
+  if (!outcome.ok) {
+    showToast('danger', `Could not open the agent: ${outcome.error}`)
+  } else if (outcome.how === 'resumed') {
+    showToast('success', "Its terminal had closed: resumed the agent's session.")
+  } else if (outcome.how === 'workspace') {
+    showToast('neutral', 'Its terminal has closed: opened its workspace.')
   }
 }
 
@@ -988,8 +1015,29 @@ function onAct(act: string, target: HTMLElement): void {
         jump(todo)
       }
       return
-    case 'send':
+    case 'agent-open':
       if (todo) {
+        void openAgent(todo)
+      }
+      return
+    case 'copy-handoff':
+      if (todo) {
+        void copyHandoff(todo)
+      }
+      return
+    case 'copy-ref':
+      if (value) {
+        void copyText(value).then((copied) =>
+          showToast(copied ? 'success' : 'danger', copied ? `Copied ${value}.` : 'Could not copy to the clipboard.')
+        )
+      }
+      return
+    case 'send':
+      // The card's own button closes what it opened; the menu's item only opens.
+      if (state.row?.kind === 'send' && state.row.id === todo?.id) {
+        state.row = null
+        render(['list'])
+      } else if (todo) {
         void openSend(todo)
       }
       return
@@ -999,14 +1047,9 @@ function onAct(act: string, target: HTMLElement): void {
 
     case 'open-workspace':
       return void openWorkspace(value)
-    case 'send-target':
-      if (state.row?.kind === 'send') {
+    case 'send-to':
+      if (todo && state.row?.kind === 'send' && state.row.id === todo.id) {
         state.row = { ...state.row, send: { ...state.row.send, target: value } }
-        render(['list'])
-      }
-      return
-    case 'send-submit':
-      if (todo) {
         void submitSend(todo)
       }
       return
@@ -1040,9 +1083,9 @@ function onAct(act: string, target: HTMLElement): void {
 document.addEventListener('click', (event) => {
   const target = event.target as HTMLElement
   const control = target.closest<HTMLElement>('[data-act]')
-  // A click anywhere else closes what floats: the filter, the sort list, a row's menu.
-  if (!target.closest('.popover') && !control?.matches('[data-act$="-toggle"], [data-act="menu"]')) {
-    const hadMenu = state.row?.kind === 'menu'
+  // A click anywhere else closes what floats: the filter, the sort list, a row's menu or agents.
+  if (!target.closest('.popover') && !control?.matches('[data-act$="-toggle"], [data-act="menu"], [data-act="send"]')) {
+    const hadMenu = state.row?.kind === 'menu' || state.row?.kind === 'send'
     if (state.popover !== null || hadMenu) {
       state.popover = null
       if (hadMenu) {
@@ -1200,9 +1243,9 @@ document.addEventListener('keydown', (event) => {
     return setSearching(false)
   }
   if (event.key === 'Escape') {
-    if (state.popover !== null || state.row?.kind === 'menu') {
+    if (state.popover !== null || state.row?.kind === 'menu' || state.row?.kind === 'send') {
       state.popover = null
-      if (state.row?.kind === 'menu') {
+      if (state.row?.kind === 'menu' || state.row?.kind === 'send') {
         state.row = null
       }
       render(['header', 'summary', 'list'])
@@ -1253,11 +1296,13 @@ document.addEventListener('keydown', (event) => {
 
 async function start(): Promise<void> {
   render()
-  const [todos, prefs, draft] = await Promise.all([
+  const [todos, prefs, draft, refs] = await Promise.all([
     orca.storage.get(TODOS_KEY),
     orca.storage.get(PREFS_KEY),
-    orca.storage.get(DRAFT_KEY)
+    orca.storage.get(DRAFT_KEY),
+    orca.storage.get(REFS_KEY)
   ])
+  refState = parseRefState(refs)
   state.todos = parseTodos(todos)
   state.prefs = parsePrefs(prefs)
   state.draft = parseDraft(draft)
@@ -1265,6 +1310,13 @@ async function start(): Promise<void> {
 
   // Another open panel of this plugin, or the worker, changed the list.
   orca.storage.onDidChange(({ key }) => {
+    if (key === REFS_KEY) {
+      // The worker gave addresses to to-dos from the inbox.
+      void orca.storage.get(REFS_KEY).then((stored) => {
+        refState = parseRefState(stored)
+      })
+      return
+    }
     if (key !== TODOS_KEY) {
       return
     }

@@ -1,9 +1,13 @@
 // Pure functions over the task list, shared by the panel and the worker.
 import {
+  AGENT_OUTCOMES,
   AGENT_STATES,
   DEFAULT_LIST,
   PRIORITIES,
+  REPORT_KINDS,
   type AgentLink,
+  type AgentOutcome,
+  type AgentReport,
   type AgentState,
   type Priority,
   type Todo
@@ -28,12 +32,31 @@ function isPriority(value: unknown): value is Priority {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+/** A to-do's address, such as `WEB-12`. */
+export const REF = /^([A-Z0-9]{1,4})-([1-9]\d{0,8})$/
+
+function parseReport(value: unknown): AgentReport | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined
+  }
+  const { kind, text, at } = value as Record<string, unknown>
+  if (!(REPORT_KINDS as readonly string[]).includes(kind as string)) {
+    return undefined
+  }
+  return {
+    kind: kind as AgentReport['kind'],
+    text: typeof text === 'string' ? text : '',
+    at: typeof at === 'number' ? at : 0
+  }
+}
 
 function parseAgent(value: unknown): AgentLink | undefined {
   if (!value || typeof value !== 'object') {
     return undefined
   }
-  const { terminalId, environmentId, title, sentAt, state, started } = value as Record<string, unknown>
+  const { terminalId, environmentId, title, sentAt, state, started, report, workspaceId, agent, sessionId, outcome } =
+    value as Record<string, unknown>
+  const word = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
   if (typeof terminalId !== 'string' || !terminalId) {
     return undefined
   }
@@ -43,7 +66,12 @@ function parseAgent(value: unknown): AgentLink | undefined {
     title: typeof title === 'string' && title ? title : 'Agent',
     sentAt: typeof sentAt === 'number' ? sentAt : 0,
     ...((AGENT_STATES as readonly string[]).includes(state as string) ? { state: state as AgentState } : {}),
-    ...(started === true ? { started: true } : {})
+    ...(started === true ? { started: true } : {}),
+    ...(parseReport(report) ? { report: parseReport(report) } : {}),
+    ...(word(workspaceId) ? { workspaceId: word(workspaceId) } : {}),
+    ...(word(agent) ? { agent: word(agent) } : {}),
+    ...(word(sessionId) ? { sessionId: word(sessionId) } : {}),
+    ...((AGENT_OUTCOMES as readonly string[]).includes(outcome as string) ? { outcome: outcome as AgentOutcome } : {})
   }
 }
 
@@ -79,6 +107,7 @@ export function parseTodos(stored: unknown): Todo[] {
     const agent = parseAgent(raw.agent)
     todos.push({
       id: raw.id,
+      ...(typeof raw.ref === 'string' && REF.test(raw.ref) ? { ref: raw.ref } : {}),
       // An "@" mention feature, since removed, wrote `[@Title](agent:...)` into to-dos: read as `@Title`.
       text: raw.text.replace(/\[@([^\]\n]+)\]\(agent:[^)\s]*\)/g, '@$1'),
       done: raw.done === true,

@@ -1,7 +1,8 @@
 // Markdown to HTML for task text. The panel draws its own HTML, so this is the one place task
 // text becomes markup: every character of it is escaped, and only the tags written here are
 // ever produced. Covers what a to-do needs: paragraphs, headings, lists with task boxes,
-// quotes, code, emphasis and links.
+// quotes, code, emphasis and links, with web addresses and `owner/repo#123` linked as written.
+import { ISSUE_REF, trimUrl } from './links.ts'
 
 export function escapeHtml(text: string): string {
   return text
@@ -25,18 +26,35 @@ function inline(escaped: string): string {
     codes.push(`<code>${code}</code>`)
     return `\u0000${codes.length - 1}\u0000`
   })
+  // Links are set aside too, so an address inside one is not linked again.
+  const links: string[] = []
+  const keep = (html: string) => {
+    links.push(html)
+    return `\u0001${links.length - 1}\u0001`
+  }
+  // The panel opens links itself (data-href), so no navigation happens inside the frame.
+  const anchor = (href: string, label: string) => keep(`<a data-act="link" data-href="${escapeHtml(href)}">${label}</a>`)
   text = text.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (whole, label: string, url: string) => {
     const href = safeHref(url.replace(/&amp;/g, '&'))
-    // The panel opens links itself (data-href), so no navigation happens inside the frame.
-    return href ? `<a data-act="link" data-href="${escapeHtml(href)}">${label}</a>` : whole
+    return href ? anchor(href, label) : whole
   })
+  // A web address as written: in escaped text, up to a space, a bracket or an escaped quote.
+  text = text.replace(/https?:\/\/(?:[^\s<>()[\]{}&]|&amp;)+/g, (whole) => {
+    const url = trimUrl(whole)
+    return anchor(url.replace(/&amp;/g, '&'), url) + whole.slice(url.length)
+  })
+  text = text.replace(ISSUE_REF, (_, lead: string, repo: string, number: string) =>
+    `${lead}${anchor(`https://github.com/${repo}/issues/${number}`, `${repo}#${number}`)}`
+  )
   text = text
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
     .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>')
     .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
-  return text.replace(/\u0000(\d+)\u0000/g, (_, index: string) => codes[Number(index)])
+  return text
+    .replace(/\u0001(\d+)\u0001/g, (_, index: string) => links[Number(index)])
+    .replace(/\u0000(\d+)\u0000/g, (_, index: string) => codes[Number(index)])
 }
 
 const LIST_ITEM = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/
