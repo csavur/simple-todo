@@ -35,6 +35,19 @@ test('follows only web and mail links', () => {
   assert.equal(renderMarkdown('[x](javascript:alert(1))'), '<p>[x](javascript:alert(1))</p>')
 })
 
+test('links web addresses and owner/repo#123 as written, once', () => {
+  assert.equal(
+    renderMarkdown('See https://example.com/a_b?c=1&d=2. and acme/web#42'),
+    '<p>See <a data-act="link" data-href="https://example.com/a_b?c=1&amp;d=2">https://example.com/a_b?c=1&amp;d=2</a>. and <a data-act="link" data-href="https://github.com/acme/web/issues/42">acme/web#42</a></p>'
+  )
+  // Inside a Markdown link or a code span, nothing is linked again.
+  assert.equal(
+    renderMarkdown('[acme/web#1](https://x.dev/y) `https://z.dev`'),
+    '<p><a data-act="link" data-href="https://x.dev/y">acme/web#1</a> <code>https://z.dev</code></p>'
+  )
+  assert.equal(renderMarkdown('"https://q.dev/x"'), '<p>&quot;<a data-act="link" data-href="https://q.dev/x">https://q.dev/x</a>&quot;</p>')
+})
+
 test('renders lists, numbering task boxes in order', () => {
   assert.equal(
     renderMarkdown('- a\n  - b\n1. c'),

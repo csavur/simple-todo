@@ -4,21 +4,27 @@
 // Workspaces of this Orca go through the plugin host API. Paired Orca servers, and the list of
 // running agents beyond the focused workspace, are only reachable through the `orca` CLI.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { dayOf, parseTodos, statusBarOf, summaryOf } from './core/todos.ts'
+import { dayOf, parseTodos, statusBarOf, summaryOf, titleOf } from './core/todos.ts'
 import { homedir } from 'node:os'
 import { skillText } from './core/skill.ts'
-import { DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type Todo } from './core/types.ts'
+import { applyChange, parseChange } from './core/listChange.ts'
+import { findTodo, parseRefState, REFS_KEY, withRefs } from './core/refs.ts'
+import { AGENT_OUTCOMES, AGENT_STATES, DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type AgentLink, type AgentOutcome, type AgentState, type Todo } from './core/types.ts'
 import type { OrcaProject, Outcome } from './protocol.ts'
 import { agentStates, listAgents, sendToAgent, terminalIn } from './worker/agents.ts'
 import {
+  applyAgentEvent,
   applyAgentStates,
+  applyReports,
   autoArchive,
   dueReminder,
   inboxTodos,
   linkedTodos,
   parseSettings,
   promptOf,
+  readReports,
   type Reminded,
+  type ReportTo,
   type Settings
 } from './worker/chores.ts'
 import { runOrcaCli, type OrcaCli } from './worker/cli.ts'
@@ -188,6 +194,20 @@ function start(
     return run
   }
 
+  /** The list with an address on every to-do. The series are stored first: should the list then
+   *  fail to store, a number is skipped, never given twice. */
+  async function withAddresses(todos: readonly Todo[]): Promise<readonly Todo[]> {
+    const given = withRefs(todos, parseRefState(await orca.storage.get(REFS_KEY)))
+    if (!given.changed) {
+      return todos
+    }
+    await orca.storage.set(REFS_KEY, given.state as never)
+    return given.todos
+  }
+
+  // To-dos kept from before addresses get theirs.
+  void changeTodos(withAddresses).catch((error: unknown) => orca.log(`addresses failed: ${messageOf(error)}`))
+
   // --- quick add ---------------------------------------------------------------------------
 
   /** Set when the shortcut is pressed; a panel that was not open yet asks for it as it loads. */
@@ -235,9 +255,17 @@ function start(
 
   orca.panels.handle('inbox.path', () => ({ path: inbox.path }))
 
+  // The panel's changes, applied to the list as it stands, in the same queue as the worker's own.
+  orca.panels.handle('todos.change', (change) =>
+    attempt(async () => {
+      await changeTodos((todos) => parseTodos(applyChange(todos, parseChange(change))))
+      return {}
+    })
+  )
+
   // --- looking, on a timer -----------------------------------------------------------------
 
-  /** Takes in what agents appended to the inbox file. */
+  /** Takes in what agents appended to the inbox file: new to-dos, and reports on sent ones. */
   async function takeInbox(): Promise<void> {
     // Taken out of the file first: if storing fails the lines are lost, but never added twice.
     const source = await inbox.take()
@@ -247,10 +275,30 @@ function start(
     const now = Date.now()
     const prefs = (await orca.storage.get(PREFS_KEY)) as { list?: unknown } | null
     const list = typeof prefs?.list === 'string' && prefs.list ? prefs.list : DEFAULT_LIST
-    const added = inboxTodos(source, list, newId, now, dayOf(now))
-    if (added.length > 0) {
-      await changeTodos((todos) => [...todos, ...added])
+    const { completeOnReport } = await settings()
+    let stuck: Todo[] = []
+    await changeTodos(async (todos) => {
+      const { reports, rest } = readReports(source, todos)
+      const reported = applyReports(todos, reports, completeOnReport, now)
+      const added = inboxTodos(rest, list, newId, now, dayOf(now))
+      stuck = reported.stuck
+      if (reports.length > 0) {
+        orca.log(`took ${reports.length} report(s) from agents`)
+      }
+      if (added.length === 0) {
+        return reported.todos
+      }
       orca.log(`added ${added.length} to-do(s) from the inbox`)
+      return withAddresses([...reported.todos, ...added])
+    })
+    if (stuck.length > 0) {
+      await orca.host.call('notifications.show', {
+        title: stuck.length === 1 ? 'An agent needs you' : `${stuck.length} agents need you`,
+        body: stuck
+          .slice(0, 4)
+          .map((todo) => `${titleOf(todo)}: ${todo.agent?.report?.text || 'stuck'}`)
+          .join('\n')
+      })
     }
   }
 
@@ -261,12 +309,32 @@ function start(
       return
     }
     const environments = [...new Set(linked.map((todo) => todo.agent?.environmentId ?? ''))]
-    const [{ states, reachable }, { autoComplete }] = await Promise.all([
-      agentStates(cli, environments, (message) => orca.log(message)),
-      settings()
-    ])
-    await changeTodos((todos) => applyAgentStates(todos, states, reachable, autoComplete, Date.now()))
+    const { states, reachable } = await agentStates(cli, environments, (message) => orca.log(message))
+    await changeTodos((todos) => applyAgentStates(todos, states, reachable))
   }
+
+  // Orca says at once what an agent of this Orca is doing; the look on a timer still finds a
+  // closed terminal, and covers paired servers, which send no events here.
+  orca.events.on('agent.status.changed', async (event) => {
+    const state = event.mainAgent?.state ?? event.state
+    const terminalId = event.terminalId
+    if (!terminalId || !(AGENT_STATES as readonly string[]).includes(state)) {
+      return
+    }
+    // Every agent's every change arrives here: most are of agents no to-do was sent to.
+    if (!(await loadTodos()).some((todo) => todo.agent?.terminalId === terminalId && !todo.agent.environmentId)) {
+      return
+    }
+    const outcome = event.mainAgent?.outcome
+    await changeTodos((todos) =>
+      applyAgentEvent(todos, {
+        terminalId,
+        state: state as AgentState,
+        ...((AGENT_OUTCOMES as readonly string[]).includes(outcome ?? '') ? { outcome: outcome as AgentOutcome } : {}),
+        ...(event.sessionId ? { sessionId: event.sessionId } : {})
+      })
+    ).catch((error: unknown) => orca.log(`agent event failed: ${messageOf(error)}`))
+  })
 
   /** What follows the clock: putting old done to-dos away, and reminding of due days. */
   async function chores(): Promise<void> {
@@ -367,19 +435,138 @@ function start(
   )
 
   orca.panels.handle('agents.list', () =>
-    attempt(async () => ({ agents: await listAgents(cli, (message) => orca.log(message)) }))
+    attempt(async () => {
+      // The CLI names this Orca's workspaces by other ids than the host's list does; their
+      // folders are the same.
+      const listed = orca.host.has('workspace.list') ? await orca.host.call('workspace.list').catch(() => null) : null
+      const local = Array.isArray(listed?.workspaces) ? listed.workspaces : []
+      const byPath = new Map(local.filter((workspace) => workspace.path).map((workspace) => [workspace.path, workspace.id]))
+      const localId = (worktreeId: string | null, path: string | null) => (path ? byPath.get(path) : undefined) ?? worktreeId
+      return { agents: await listAgents(cli, (message) => orca.log(message), localId) }
+    })
   )
 
-  orca.panels.handle('agent.send', ({ terminalId, environmentId, prompt }) =>
+  /**
+   * Where an agent sent a to-do reports on it, by the to-do's address. Only an agent of this
+   * Orca: one on a paired server runs on another machine, which has its own inbox file that
+   * nothing reads.
+   */
+  async function reportTo(todoId: string | undefined, environmentId: string | undefined): Promise<ReportTo | undefined> {
+    if (!todoId || environmentId) {
+      return undefined
+    }
+    await inbox.prepare()
+    const todo = findTodo(await loadTodos(), todoId)
+    return { id: todo?.ref ?? todoId, inbox: inbox.path }
+  }
+
+  /** Records on a to-do the agent it was just sent to, replacing any earlier one and its report. */
+  async function recordAgent(todoId: string | undefined, link: AgentLink): Promise<void> {
+    if (!todoId) {
+      return
+    }
+    await changeTodos((todos) => {
+      const id = findTodo(todos, todoId)?.id
+      return id ? todos.map((todo) => (todo.id === id ? { ...todo, agent: link } : todo)) : todos
+    })
+  }
+
+  orca.panels.handle('handoff.text', ({ todoId }) =>
     attempt(async () => {
-      await sendToAgent(cli, { terminalId, environmentId }, promptOf(prompt, await settings()))
+      const todo = findTodo(await loadTodos(), todoId)
+      if (!todo) {
+        throw new Error('That to-do is no longer in the list.')
+      }
+      return { text: promptOf(todo.text, await settings(), await reportTo(todo.id, undefined)) }
+    })
+  )
+
+  /** Shows a terminal of this Orca. False when Orca has no such terminal any more. */
+  async function focusTerminal(terminalId: string): Promise<boolean> {
+    try {
+      if (orca.host.has('terminal.focus')) {
+        await orca.host.call('terminal.focus', { terminalId })
+      } else {
+        await cli(['terminal', 'switch', `--terminal=${terminalId}`])
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** The link to a resumed session's new terminal, followed afresh. */
+  function relinked(link: AgentLink, terminalId: string): AgentLink {
+    const { state: _state, started: _started, outcome: _outcome, ...rest } = link
+    return { ...rest, terminalId }
+  }
+
+  orca.panels.handle('agent.open', ({ todoId }) =>
+    attempt(async (): Promise<{ how: 'focused' | 'resumed' | 'workspace' }> => {
+      const link = (await loadTodos()).find((todo) => todo.id === todoId)?.agent
+      if (!link) {
+        throw new Error('This to-do was not sent to an agent.')
+      }
+      if (link.environmentId) {
+        const environment = `--environment=${link.environmentId}`
+        try {
+          await cli(['terminal', 'switch', environment, `--terminal=${link.terminalId}`])
+          return { how: 'focused' }
+        } catch (error) {
+          if (!link.workspaceId) {
+            throw error
+          }
+          await cli(['worktree', 'activate', environment, `--worktree=id:${link.workspaceId}`])
+          return { how: 'workspace' }
+        }
+      }
+      if (link.state !== 'gone' && (await focusTerminal(link.terminalId))) {
+        return { how: 'focused' }
+      }
+      if (link.sessionId && link.workspaceId && link.agent && orca.host.has('agent.resume')) {
+        try {
+          const { terminalId } = await orca.host.call('agent.resume', {
+            workspaceId: link.workspaceId,
+            agent: link.agent as never,
+            sessionId: link.sessionId
+          })
+          await changeTodos((todos) =>
+            todos.map((todo) => (todo.id === todoId && todo.agent ? { ...todo, agent: relinked(todo.agent, terminalId) } : todo))
+          )
+          await focusTerminal(terminalId)
+          return { how: 'resumed' }
+        } catch (error) {
+          orca.log(`could not resume the ${link.agent} session: ${messageOf(error)}`)
+        }
+      }
+      if (link.workspaceId) {
+        await orca.host.call('workspace.open', { workspaceId: link.workspaceId })
+        return { how: 'workspace' }
+      }
+      throw new Error("The agent's terminal has closed, and Orca named no session to resume.")
+    })
+  )
+
+  orca.panels.handle('agent.send', ({ terminalId, environmentId, prompt, todoId, title, workspaceId, agent }) =>
+    attempt(async () => {
+      const text = promptOf(prompt, await settings(), await reportTo(todoId, environmentId))
+      await sendToAgent(cli, { terminalId, environmentId }, text)
+      await recordAgent(todoId, {
+        terminalId,
+        ...(environmentId ? { environmentId } : {}),
+        title: title || agent || 'Agent',
+        sentAt: Date.now(),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(agent ? { agent } : {})
+      })
       return {}
     })
   )
 
-  orca.panels.handle('agent.launch', ({ workspaceId, environmentId, agent, prompt }) =>
+  orca.panels.handle('agent.launch', ({ workspaceId, environmentId, agent, prompt, todoId, title }) =>
     attempt(async (): Promise<{ terminalId?: string }> => {
-      const text = promptOf(prompt, await settings())
+      const text = promptOf(prompt, await settings(), await reportTo(todoId, environmentId))
+      let terminalId: string | undefined
       if (environmentId) {
         const answer = await cli([
           'agent',
@@ -390,10 +577,21 @@ function start(
           // One argument with `=`: a task that starts with `-` is still the prompt, not a flag.
           `--prompt=${text}`
         ])
-        const terminalId = terminalIn(answer)
-        return terminalId ? { terminalId } : {}
+        terminalId = terminalIn(answer)
+      } else {
+        terminalId = (await orca.host.call('agent.launch', { workspaceId, agent, prompt: text })).terminalId || undefined
       }
-      const { terminalId } = await orca.host.call('agent.launch', { workspaceId, agent, prompt: text })
+      // Without a terminal there is nothing to follow; a report from the agent still ticks the to-do.
+      if (terminalId) {
+        await recordAgent(todoId, {
+          terminalId,
+          ...(environmentId ? { environmentId } : {}),
+          title: title || agent,
+          sentAt: Date.now(),
+          workspaceId,
+          agent
+        })
+      }
       return terminalId ? { terminalId } : {}
     })
   )

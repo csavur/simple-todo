@@ -8,6 +8,8 @@ import { skillText } from './core/skill.ts'
 import { createWorker, groupProjects } from './worker.ts'
 import type { InboxFile } from './worker/files.ts'
 import { terminalIn } from './worker/agents.ts'
+import { reportFooter } from './worker/chores.ts'
+import { diffTodos } from './core/listChange.ts'
 import type { OrcaCli } from './worker/cli.ts'
 
 /** Every CLI call the worker made, and a stand-in CLI with one paired server. */
@@ -35,7 +37,7 @@ const cli: OrcaCli = async (args) => {
           }
         : {
             terminals: [
-              { handle: 'term_l1', title: 'Fix login', agentIdentity: 'codex', worktreeId: 'w2' },
+              { handle: 'term_l1', title: 'Fix login', agentIdentity: 'codex', worktreeId: 'r1::/w/web-fix', worktreePath: '/w/web-fix' },
               { handle: 'term_l2', title: '', agentIdentity: 'claude', worktreeId: null },
               { handle: 'term_l3', title: 'Detached', agentIdentity: 'claude', worktreeId: 'w1', orphaned: true },
               { handle: 'term_l4', title: 'Read only', agentIdentity: 'claude', worktreeId: 'w1', writable: false }
@@ -63,7 +65,8 @@ function fakeInbox(text = ''): InboxFile & { text: string } {
       const taken = this.text
       this.text = ''
       return taken
-    }
+    },
+    async prepare() {}
   }
 }
 
@@ -232,7 +235,8 @@ test('starts an agent on a paired server through the CLI', async () => {
 })
 
 test('lists agents running in a terminal, here and on a paired server', async () => {
-  const worker = await mountWorker(main, { host: mockHost() })
+  // This Orca's workspaces go by the ids the host lists them under, found by their folder.
+  const worker = await mountWorker(main, { host: mockHost({ results: { 'workspace.list': { workspaces, truncated: false } } }) })
   assert.deepEqual(await worker.request('agents.list'), {
     ok: true,
     agents: [
@@ -332,6 +336,28 @@ test('puts the prefix from the settings before a to-do sent to an agent', async 
   await worker.deactivate()
 })
 
+test('asks an agent on this machine to report on the to-do, and one on a paired server not', async () => {
+  cliCalls = []
+  let prepared = 0
+  const inbox = { ...fakeInbox(), prepare: async () => void prepared++ }
+  const host = mockHost({ results: { 'agent.launch': { terminalId: 't9' } } })
+  const worker = await mountWorker(createWorker(cli, { inbox, timers: false }), { host })
+  const footer = reportFooter({ id: 'k3', inbox: inbox.path })
+
+  await worker.request('agent.send', { terminalId: 'term_l1', prompt: 'Fix it', todoId: 'k3' })
+  assert.deepEqual(cliCalls.at(-1), ['terminal', 'send', '--terminal=term_l1', `--text=Fix it\n\n${footer}`, '--enter'])
+  await worker.request('agent.launch', { workspaceId: 'w1', agent: 'claude', prompt: 'Fix it', todoId: 'k3' })
+  assert.equal((host.callsOf('agent.launch')[0] as { prompt: string }).prompt, `Fix it\n\n${footer}`)
+  // The inbox's folder is made, so the agent's append cannot fail on it.
+  assert.equal(prepared, 2)
+
+  await worker.request('agent.send', { terminalId: 'term_r1', environmentId: 'env-1', prompt: 'Fix it', todoId: 'k3' })
+  assert.ok(cliCalls.at(-1)?.includes('--text=Fix it'))
+  assert.equal(prepared, 2)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
 test('finds the terminal a remote launch answers with', async () => {
   assert.equal(terminalIn({ outcome: { kind: 'terminal', terminal: { handle: 'term_ab-12' } } }), 'term_ab-12')
   assert.equal(terminalIn({ note: 'terminal started', ids: ['x'] }), undefined)
@@ -371,8 +397,11 @@ test('takes to-dos from the inbox file into the list being shown, and empties it
   const worker = await mountWorker(handle, { host })
   assert.deepEqual(await worker.request('inbox.path'), { path: '/home/me/.simple-todo/inbox.md' })
   await handle.look()
-  const stored = host.data().storage.todos as unknown as { text: string; list?: string; origin?: string; priority?: string; tags?: string[] }[]
+  const stored = host.data().storage.todos as unknown as { text: string; ref?: string; list?: string; origin?: string; priority?: string; tags?: string[] }[]
   assert.equal(stored.length, 4)
+  // Every to-do has an address: those kept from before, and the new ones after them.
+  assert.deepEqual(stored.map((todo) => todo.ref), ['TODO-1', 'TODO-2', 'TODO-3', 'TODO-4'])
+  assert.deepEqual(host.data().storage.refs, { prefixes: {}, next: { TODO: 5 } })
   assert.deepEqual(
     stored.slice(2).map(({ text, list, origin, priority, tags }) => ({ text, list, origin, priority, tags })),
     [
@@ -406,7 +435,7 @@ test('keeps the agent skill installed while the setting is on, and removes it wh
   await worker.deactivate()
 })
 
-test('follows the agent a to-do was sent to, and finishes the to-do when the setting says so', async () => {
+test('follows the agent a to-do was sent to, and ticks the to-do only when the agent reports it done', async () => {
   let state = 'working'
   const watching: OrcaCli = async (args) => {
     if (args[0] === 'worktree' && args[1] === 'ps') {
@@ -417,18 +446,190 @@ test('follows the agent a to-do was sent to, and finishes the to-do when the set
     }
     return {}
   }
-  const linked = [{ id: 'a', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } }]
-  const host = mockHost({ storage: { todos: linked as never }, settings: { autoComplete: true } })
-  const handle = createWorker(watching, quiet)
+  const linked = [
+    { id: 'a', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } },
+    { id: 'b', text: 'Ship it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } }
+  ]
+  const host = mockHost({ storage: { todos: linked as never } })
+  const inbox = fakeInbox()
+  const handle = createWorker(watching, { inbox, timers: false })
   const worker = await mountWorker(handle, { host })
-  const stored = () => (host.data().storage.todos as unknown as { done: boolean; agent: { state?: string; started?: boolean } }[])[0]
+  type Stored = { done: boolean; agent: { state?: string; started?: boolean; report?: { kind: string; text: string; at: number } } }
+  const stored = (index = 0) => (host.data().storage.todos as unknown as Stored[])[index]
 
   await handle.look()
   assert.deepEqual([stored().agent.state, stored().agent.started, stored().done], ['working', true, false])
+  // Stopped without a report: left for the person to review.
   state = 'done'
   await handle.look()
-  assert.deepEqual([stored().agent.state, stored().done], ['done', true])
+  assert.deepEqual([stored().agent.state, stored().done], ['done', false])
+
+  inbox.text = "done a Fixed the redirect\nstuck b 'Needs the staging key'\n- [ ] A follow-up\n"
+  await handle.look()
+  assert.deepEqual([stored().done, stored().agent.report?.text], [true, 'Fixed the redirect'])
+  assert.deepEqual([stored(1).done, stored(1).agent.report?.kind, stored(1).agent.report?.text], [false, 'stuck', 'Needs the staging key'])
+  assert.equal((host.data().storage.todos as unknown as { text: string }[])[2].text, 'A follow-up')
+  assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'An agent needs you', body: 'Ship it: Needs the staging key' }])
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('an event of a local agent updates its to-do at once', async () => {
+  const linked = [{ id: 'a', ref: 'WEB-1', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } }]
+  const host = mockHost({ storage: { todos: linked as never } })
+  const worker = await mountWorker(createWorker(cli, quiet), { host })
+  const agent = () => (host.data().storage.todos as unknown as { agent: Record<string, unknown> }[])[0].agent
+  const event = { workspaceId: 'w1', paneKey: 'tab:leaf', terminalId: 'term_a', receivedAt: 3, sessionId: 'sess-1' }
+  await worker.emit('agent.status.changed', { ...event, state: 'working' })
+  assert.deepEqual([agent().state, agent().started, agent().sessionId], ['working', true, 'sess-1'])
+  await worker.emit('agent.status.changed', { ...event, state: 'done', mainAgent: { state: 'done', outcome: 'failure', stateStartedAt: 3 } })
+  assert.deepEqual([agent().state, agent().outcome], ['done', 'failure'])
+  // Another agent's change writes nothing.
+  const before = host.calls.length
+  await worker.emit('agent.status.changed', { ...event, terminalId: 'term_other', state: 'working' })
+  assert.equal(host.callsOf('storage.set').length, host.calls.slice(0, before).filter((call) => call.method === 'storage.set').length)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('goes to the agent of a to-do: its terminal, its resumed session, or its workspace', async () => {
+  const link = { terminalId: 'term_a', title: 'Fix', sentAt: 2, workspaceId: 'w1', agent: 'claude', sessionId: 'sess-1' }
+  const stored = [
+    { id: 'live', text: 'A', done: false, createdAt: 1, agent: { ...link, state: 'working' } },
+    { id: 'closed', text: 'B', done: false, createdAt: 2, agent: { ...link, state: 'gone', started: true, outcome: 'success' } },
+    { id: 'lost', text: 'C', done: false, createdAt: 3, agent: { terminalId: 'term_b', title: 'Old', sentAt: 2, state: 'gone', workspaceId: 'w2' } },
+    { id: 'far', text: 'D', done: false, createdAt: 4, agent: { terminalId: 'term_r1', title: 'Rotate', sentAt: 2, environmentId: 'env-1' } },
+    { id: 'none', text: 'E', done: false, createdAt: 5 }
+  ]
+  cliCalls = []
+  const host = mockHost({
+    storage: { todos: stored as never },
+    results: { 'terminal.focus': { focused: true }, 'agent.resume': { terminalId: 'term_new', started: true }, 'workspace.open': { opened: true } }
+  })
+  const worker = await mountWorker(createWorker(cli, quiet), { host })
+  assert.deepEqual(await worker.request('agent.open', { todoId: 'live' }), { ok: true, how: 'focused' })
+  assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 'term_a' }])
+
+  assert.deepEqual(await worker.request('agent.open', { todoId: 'closed' }), { ok: true, how: 'resumed' })
+  assert.deepEqual(host.callsOf('agent.resume'), [{ workspaceId: 'w1', agent: 'claude', sessionId: 'sess-1' }])
+  const resumed = (host.data().storage.todos as unknown as { id: string; agent: Record<string, unknown> }[]).find((todo) => todo.id === 'closed')
+  // Followed afresh in its new terminal.
+  assert.deepEqual(resumed?.agent, { terminalId: 'term_new', title: 'Fix', sentAt: 2, workspaceId: 'w1', agent: 'claude', sessionId: 'sess-1' })
+  assert.deepEqual(host.callsOf('terminal.focus').at(-1), { terminalId: 'term_new' })
+
+  assert.deepEqual(await worker.request('agent.open', { todoId: 'lost' }), { ok: true, how: 'workspace' })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'w2' }])
+
+  assert.deepEqual(await worker.request('agent.open', { todoId: 'far' }), { ok: true, how: 'focused' })
+  assert.deepEqual(cliCalls.at(-1), ['terminal', 'switch', '--environment=env-1', '--terminal=term_r1'])
+
+  const none = await worker.request('agent.open', { todoId: 'none' })
+  assert.equal(none.ok, false)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('records on the to-do the agent it was sent to, by its id or its address', async () => {
+  const stored = [
+    { id: 'a', ref: 'WEB-1', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'old', title: 'Old', sentAt: 0, report: { kind: 'stuck', text: 'x', at: 0 } } },
+    { id: 'b', ref: 'WEB-2', text: 'Ship it', done: false, createdAt: 2 }
+  ]
+  const host = mockHost({ storage: { todos: stored as never }, results: { 'agent.launch': { terminalId: 'term_new' } } })
+  const worker = await mountWorker(createWorker(cli, quiet), { host })
+  const agentOf = (id: string) =>
+    (host.data().storage.todos as unknown as { id: string; agent?: Record<string, unknown> }[]).find((todo) => todo.id === id)?.agent
+  await worker.request('agent.send', { terminalId: 'term_l1', prompt: 'Fix it', todoId: 'web-1', title: 'Fix login', workspaceId: 'w2', agent: 'codex' })
+  // The earlier agent and its report are replaced.
+  assert.deepEqual({ ...agentOf('a'), sentAt: 0 }, { terminalId: 'term_l1', title: 'Fix login', sentAt: 0, workspaceId: 'w2', agent: 'codex' })
+  await worker.request('agent.launch', { workspaceId: 'w1', agent: 'claude', prompt: 'Ship it', todoId: 'b', title: 'Claude Code' })
+  assert.deepEqual({ ...agentOf('b'), sentAt: 0 }, { terminalId: 'term_new', title: 'Claude Code', sentAt: 0, workspaceId: 'w1', agent: 'claude' })
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('applies the panel\'s change to the list as it stands, keeping an agent\'s report stored meanwhile', async () => {
+  const stored = [
+    { id: 'a', ref: 'WEB-1', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } },
+    { id: 'b', ref: 'WEB-2', text: 'Ship it', done: false, createdAt: 2 }
+  ]
+  const host = mockHost({ storage: { todos: stored as never } })
+  const inbox = fakeInbox('done WEB-1 Fixed the redirect\n')
+  const handle = createWorker(cli, { inbox, timers: false })
+  const worker = await mountWorker(handle, { host })
+  // The panel saw the list before the report, and edits "a" and takes "b" out.
+  const seen = stored.map((todo) => ({ ...todo })) as never[]
+  await handle.look()
+  const change = diffTodos(seen, [{ ...stored[0], text: 'Fix it now' }] as never[])
+  assert.deepEqual(await worker.request('todos.change', change), { ok: true })
+  const after = host.data().storage.todos as unknown as { id: string; text: string; done: boolean; agent?: { report?: { text: string } } }[]
+  assert.deepEqual(after.map((todo) => [todo.id, todo.text, todo.done, todo.agent?.report?.text]), [['a', 'Fix it now', true, 'Fixed the redirect']])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('a list stored by 0.1.0 is read whole, and only gains addresses', async () => {
+  // As 0.1.0 stored them: a to-do sent to an agent it took to be "waiting", a done one, an archived
+  // one, one from the inbox, and the setting that ticked a to-do when its agent went idle.
+  const stored = [
+    { id: 'a', text: 'Fix it\n- [ ] step', done: false, createdAt: 1, project: 'web', priority: 'high', tags: ['bug'], due: '2026-01-02', agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2, state: 'waiting', started: true } },
+    // Done today, so the archiving that 0.1.0 already did leaves it where it is.
+    { id: 'b', text: 'Ship it', done: true, doneAt: Date.now(), createdAt: 2, list: 'work', agent: { terminalId: 'term_gone', title: 'Old', sentAt: 2, state: 'done', started: true } },
+    { id: 'c', text: 'Old one', done: true, doneAt: 1, createdAt: 3, archivedAt: 4 },
+    { id: 'd', text: 'From the inbox', done: false, createdAt: 4, origin: 'agent' }
+  ]
+  const idle: OrcaCli = async (args) => {
+    if (args[0] === 'worktree' && args[1] === 'ps') {
+      return { worktrees: [] }
+    }
+    if (args[0] === 'terminal' && args[1] === 'list') {
+      // The agent's terminal is there, but Orca reports no state for it.
+      return { terminals: [{ handle: 'term_a', tabId: 'tab1', leafId: 'leaf1', agentIdentity: 'claude' }] }
+    }
+    return {}
+  }
+  const host = mockHost({ storage: { todos: stored as never }, settings: { autoComplete: true } })
+  const handle = createWorker(idle, quiet)
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  const after = host.data().storage.todos as unknown as Record<string, unknown>[]
+  // Every to-do, every field as it was, plus an address.
+  assert.equal(after.length, stored.length)
+  stored.forEach((todo, index) => {
+    const { ref, agent, ...rest } = after[index] as { ref: string; agent?: Record<string, unknown> }
+    const { agent: oldAgent, ...oldRest } = todo as { agent?: Record<string, unknown> }
+    assert.deepEqual(rest, oldRest)
+    assert.match(ref, /^(WEB|TODO)-\d+$/)
+    if (oldAgent) {
+      assert.equal(agent?.terminalId, oldAgent.terminalId)
+    }
+  })
+  // The guessed "waiting" is now not known, rather than read as waiting on the person; nothing
+  // was ticked by the removed setting; a ticked to-do is left as it was.
+  assert.deepEqual((after[0] as { agent: unknown }).agent, { terminalId: 'term_a', title: 'Fix', sentAt: 2, started: true })
+  assert.equal(after[0].done, false)
+  assert.deepEqual((after[1] as { agent: unknown }).agent, stored[1].agent)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('copies a to-do as an agent gets it, with its address to report on', async () => {
+  const host = mockHost({ storage: { todos: [{ id: 'a', ref: 'WEB-3', text: 'Fix it', done: false, createdAt: 1 }] as never }, settings: { promptPrefix: 'Do:' } })
+  const worker = await mountWorker(createWorker(cli, quiet), { host })
+  const footer = reportFooter({ id: 'WEB-3', inbox: '/home/me/.simple-todo/inbox.md' })
+  assert.deepEqual(await worker.request('handoff.text', { todoId: 'a' }), { ok: true, text: `Do:\n\nFix it\n\n${footer}` })
+  assert.equal((await worker.request('handoff.text', { todoId: 'gone' })).ok, false)
+  await worker.deactivate()
+})
+
+test('with the setting off, a done report is shown and the person ticks the to-do', async () => {
+  const linked = [{ id: 'a', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } }]
+  const host = mockHost({ storage: { todos: linked as never }, settings: { completeOnReport: false } })
+  const inbox = fakeInbox('done a Fixed it\n')
+  const handle = createWorker(async () => ({}), { inbox, timers: false })
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  const todo = (host.data().storage.todos as unknown as { done: boolean; agent: { report?: { kind: string } } }[])[0]
+  assert.deepEqual([todo.done, todo.agent.report?.kind], [false, 'done'])
   await worker.deactivate()
 })
 

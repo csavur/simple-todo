@@ -29,7 +29,10 @@ function agentsByPane(ps: unknown): Map<string, { kind: string | null; name: str
   return byPane
 }
 
-async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promise<AgentOption[]> {
+/** The workspace id `projects.list` gives a workspace of this Orca, from the CLI's id and its folder. */
+export type LocalWorkspaceId = (worktreeId: string | null, path: string | null) => string | null
+
+async function listRuntimeAgents(cli: OrcaCli, environment?: Environment, localId?: LocalWorkspaceId): Promise<AgentOption[]> {
   const flag = environment ? [`--environment=${environment.id}`] : []
   // The terminal list names an agent only while Orca recognises its program on screen; an agent
   // that has finished a turn and sits idle reads as a plain terminal there. The per-pane report
@@ -45,7 +48,7 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
     if (!terminal || typeof terminal !== 'object') {
       continue
     }
-    const { handle, title, agentIdentity, worktreeId, connected, writable, orphaned, tabId, leafId } =
+    const { handle, title, agentIdentity, worktreeId, worktreePath, connected, writable, orphaned, tabId, leafId } =
       terminal as Record<string, unknown>
     const terminalId = text(handle)
     const pane = byPane.get(`${tabId}:${leafId}`)
@@ -58,7 +61,9 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
       terminalId,
       title: text(title) ?? pane?.name ?? agent,
       agent,
-      workspaceId: text(worktreeId),
+      // A paired server's CLI ids are the ones its projects list; this Orca's workspaces are listed
+      // by the host, under other ids.
+      workspaceId: environment || !localId ? text(worktreeId) : localId(text(worktreeId), text(worktreePath)),
       ...(environment ? { environment } : {})
     })
   }
@@ -68,7 +73,8 @@ async function listRuntimeAgents(cli: OrcaCli, environment?: Environment): Promi
 /** Every running agent. A paired server that cannot be reached is skipped and reported to `log`. */
 export async function listAgents(
   cli: OrcaCli,
-  log: (message: string) => void
+  log: (message: string) => void,
+  localId?: LocalWorkspaceId
 ): Promise<AgentOption[]> {
   const failure = (where: string) => (error: unknown) => {
     log(`could not list agents ${where}: ${error instanceof Error ? error.message : error}`)
@@ -79,7 +85,7 @@ export async function listAgents(
     return [] as Environment[]
   })
   const lists = await Promise.all([
-    listRuntimeAgents(cli).catch(failure('on this Orca')),
+    listRuntimeAgents(cli, undefined, localId).catch(failure('on this Orca')),
     ...environments.map((environment) =>
       listRuntimeAgents(cli, environment).catch(failure(`on ${environment.name}`))
     )
@@ -101,12 +107,15 @@ export async function sendToAgent(
   await cli([...args, `--text=${prompt}`, '--enter'])
 }
 
+/** An agent's state, or null for one whose terminal is there but whose state Orca does not report. */
+export type FoundState = AgentState | null
+
 /**
  * What the agents of one runtime are doing, by terminal. Orca reports an agent's state by pane
  * (`worktree ps`) and names terminals by handle (`terminal list`); the two meet on the tab and
- * pane ids. A terminal with no reported state is not in the answer.
+ * pane ids. A terminal with neither a reported state nor an agent in it is not in the answer.
  */
-async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise<Map<string, AgentState>> {
+async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise<Map<string, FoundState>> {
   const flag = environmentId ? [`--environment=${environmentId}`] : []
   const [ps, terminals] = await Promise.all([
     cli(['worktree', 'ps', ...flag]),
@@ -121,16 +130,17 @@ async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise
       }
     }
   }
-  const states = new Map<string, AgentState>()
+  const states = new Map<string, FoundState>()
   for (const terminal of ((terminals as { terminals?: unknown } | null)?.terminals as unknown[] | undefined) ?? []) {
     const { handle, tabId, leafId, agentIdentity } = (terminal ?? {}) as Record<string, unknown>
     if (typeof handle !== 'string') {
       continue
     }
     const state = byPane.get(`${tabId}:${leafId}`)
-    // A terminal that still runs an agent Orca reports no state for is there, doing nothing new.
+    // A terminal that still runs an agent Orca reports no state for is there, but what it is
+    // doing is not known: not "waiting", which Orca uses for an agent that waits on the person.
     if (state ?? (typeof agentIdentity === 'string' && agentIdentity)) {
-      states.set(`${environmentId ?? ''}|${handle}`, state ?? 'waiting')
+      states.set(`${environmentId ?? ''}|${handle}`, state ?? null)
     }
   }
   return states
@@ -144,8 +154,8 @@ export async function agentStates(
   cli: OrcaCli,
   environmentIds: readonly string[],
   log: (message: string) => void
-): Promise<{ states: Map<string, AgentState>; reachable: Set<string> }> {
-  const states = new Map<string, AgentState>()
+): Promise<{ states: Map<string, FoundState>; reachable: Set<string> }> {
+  const states = new Map<string, FoundState>()
   const reachable = new Set<string>()
   await Promise.all(
     environmentIds.map(async (id) => {

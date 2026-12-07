@@ -1,4 +1,5 @@
 // The data model, shared by the panel and the worker.
+import type { Hue } from './palette.ts'
 
 /** Most pressing first. `none` is a task without a flag. */
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const
@@ -7,6 +8,21 @@ export type Priority = (typeof PRIORITIES)[number]
 /** What an agent a task was sent to is doing. `gone` means its terminal no longer exists. */
 export const AGENT_STATES = ['working', 'blocked', 'waiting', 'done', 'gone'] as const
 export type AgentState = (typeof AGENT_STATES)[number]
+
+/** How Orca says an agent's run ended, when it knows. */
+export const AGENT_OUTCOMES = ['success', 'failure', 'cancellation', 'superseded', 'interruption', 'unconfirmed'] as const
+export type AgentOutcome = (typeof AGENT_OUTCOMES)[number]
+
+/** What an agent said about a task it was sent: finished, or stuck until the person helps. */
+export const REPORT_KINDS = ['done', 'stuck'] as const
+export type ReportKind = (typeof REPORT_KINDS)[number]
+
+export interface AgentReport {
+  kind: ReportKind
+  /** The agent's one line: what it did, or what it needs. */
+  text: string
+  at: number
+}
 
 /** The agent a task was sent to, so its progress can be shown on the task. */
 export interface AgentLink {
@@ -21,10 +37,22 @@ export interface AgentLink {
   /** Whether the agent has been seen working since the task was sent. An agent that was idle
    *  when it got the task reads as `done` at first, which must not count as finishing it. */
   started?: boolean
+  /** The agent's latest report on the task, through the inbox file. */
+  report?: AgentReport
+  /** The workspace it runs in, as `projects.list` names it, when known: to go back to it. */
+  workspaceId?: string
+  /** The agent's kind, such as `claude`, when known: to resume its session. */
+  agent?: string
+  /** The agent's session, once Orca has named it: to resume it after its terminal closed. */
+  sessionId?: string
+  /** How its last run ended, while it is stopped and Orca said. */
+  outcome?: AgentOutcome
 }
 
 export interface Todo {
   id: string
+  /** A short address such as `WEB-12`, given once and kept: its project's prefix and a number. */
+  ref?: string
   /** Markdown. */
   text: string
   done: boolean
@@ -46,6 +74,8 @@ export interface Todo {
   agent?: AgentLink
   /** Set on a task an agent added through the inbox file. */
   origin?: 'agent'
+  /** The card's tint, picked by the person; absent is the panel's own card color. */
+  color?: Hue
 }
 
 /** The id of the list every installation starts with. */
