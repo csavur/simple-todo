@@ -15,7 +15,10 @@ declare module 'node:fs' {
 
 declare module 'node:fs/promises' {
   export function readFile(path: string | URL, encoding: 'utf8'): Promise<string>
+  /** The file's bytes. */
+  export function readFile(path: string | URL): Promise<Uint8Array>
   export function writeFile(path: string, data: string, encoding: 'utf8'): Promise<void>
+  export function writeFile(path: string, data: Uint8Array): Promise<void>
   export function mkdir(path: string, options: { recursive: true }): Promise<unknown>
   export function mkdtemp(prefix: string): Promise<string>
   export function rename(from: string, to: string): Promise<void>

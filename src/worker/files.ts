@@ -2,6 +2,7 @@
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { decodeText } from './encoding.ts'
 
 /** Taking what the inbox holds, so tests can stand in for the disk. */
 export interface InboxFile {
@@ -12,9 +13,10 @@ export interface InboxFile {
   prepare(): Promise<void>
 }
 
+/** The file's text, in whatever encoding the shells that appended to it wrote (see encoding.ts). */
 async function readIfThere(path: string): Promise<string> {
   try {
-    return await readFile(path, 'utf8')
+    return decodeText(await readFile(path))
   } catch {
     return ''
   }
