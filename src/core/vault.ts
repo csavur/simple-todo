@@ -74,6 +74,8 @@ export interface VaultSyncResult {
   deletes: string[]
   base: VaultBase
   notes: string[]
+  /** Lists removed in the vault whose to-dos were moved to the first list, with how many. */
+  moved: { title: string; count: number }[]
 }
 
 // --- reading a note --------------------------------------------------------------------------
@@ -482,7 +484,8 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
       writes: [],
       deletes: [],
       base,
-      notes: [...notes, `no list notes in ${folder}, where there were some: not syncing`]
+      notes: [...notes, `no list notes in ${folder}, where there were some: not syncing`],
+      moved: []
     }
   }
 
@@ -537,13 +540,20 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     }
   }
 
+  // A list's note deleted in the vault takes the list away, but not its to-dos: they go to the
+  // first list, where the next sync writes them. A note can go by accident, or in a sync.
+  const goneTitles = new Map(input.lists.filter((list) => gone.has(list.id)).map((list) => [list.id, list.title]))
+  const movedCount = new Map<string, number>()
   const todos: Todo[] = []
   const have = new Set<string>()
-  for (const todo of input.todos) {
-    const list = listOf(todo)
-    if (gone.has(list)) {
-      continue
+  for (const kept of input.todos) {
+    let todo = kept
+    if (gone.has(listOf(kept))) {
+      const { list: _list, ...rest } = kept
+      todo = rest
+      movedCount.set(listOf(kept), (movedCount.get(listOf(kept)) ?? 0) + 1)
     }
+    const list = listOf(todo)
     have.add(todo.id)
     const was = base.todos[todo.id]
     const found = inNotes.get(todo.id)
@@ -623,5 +633,9 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     }
   }
 
-  return { todos, lists, writes, deletes, base: next, notes }
+  const moved = [...movedCount].map(([id, count]) => ({ title: goneTitles.get(id) ?? id, count }))
+  for (const { title, count } of moved) {
+    notes.push(`the ${count} to-do${count === 1 ? '' : 's'} of "${title}" moved to the first list`)
+  }
+  return { todos, lists, writes, deletes, base: next, notes, moved }
 }

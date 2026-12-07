@@ -767,6 +767,28 @@ test('a preference the panel changes is stored over the lists the vault changed 
   await worker.deactivate()
 })
 
+test('a list note deleted in the vault moves its to-dos to the first list, and says so', async () => {
+  const vault = fakeVault()
+  const stored = [...todos, { id: 'w', text: 'Plan sprint', done: false, createdAt: 3, list: 'work' }]
+  const host = mockHost({
+    storage: { todos: stored as never, prefs: { list: 'default', lists: [{ id: 'default', title: 'Home' }, { id: 'work', title: 'Work' }] } },
+    settings: { vaultFolder: '/vault/Todo' }
+  })
+  const handle = createWorker(cli, { inbox: fakeInbox(), timers: false, vaultDisk: () => vault.disk })
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  vault.files.delete('Work.md')
+  await handle.look()
+  const after = host.data().storage.todos as unknown as { id: string; list?: string }[]
+  assert.deepEqual(after.find((todo) => todo.id === 'w')?.list, undefined)
+  assert.deepEqual((host.data().storage.prefs as unknown as { lists: { id: string }[] }).lists.map((list) => list.id), ['default'])
+  assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'A list was removed in Obsidian', body: '"Work" (1 to-do): moved to "Home".' }])
+  await handle.look()
+  assert.ok(vault.files.get('Home.md')?.includes('- [ ] Plan sprint'))
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
 test('a vault folder that is not there is not synced', async () => {
   const vault = fakeVault(false)
   const host = mockHost({ storage: { todos }, settings: { vaultFolder: '/vault/Todo' } })

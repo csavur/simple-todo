@@ -277,9 +277,13 @@ test('lists: renamed in the plugin or the vault, removed in either, added in eit
   assert.deepEqual(movedThere.lists, [lists[0], { id: 'work', title: 'Office' }])
   assert.deepEqual(movedThere.writes, [])
 
+  // A list's note deleted in the vault takes the list, but its to-dos go to the first list, whole.
   const removedThere = run({ files: files.filter((file) => file.name !== 'Work.md'), base })
   assert.deepEqual(removedThere.lists, [lists[0]])
-  assert.deepEqual(removedThere.todos.map((todo) => todo.id), ['a', 'b', 'c'])
+  assert.deepEqual(removedThere.todos.map((todo) => [todo.id, todo.list]), [['a', undefined], ['b', undefined], ['c', undefined], ['d', undefined]])
+  assert.equal(removedThere.todos[3].agent?.terminalId, 't1')
+  assert.deepEqual(removedThere.moved, [{ title: 'Work', count: 1 }])
+  assert.ok(removedThere.writes.some((file) => file.name === 'Home.md' && file.text.includes('- [ ] Plan sprint')))
 
   const removedHere = run({ lists: [lists[0]], todos: todos.filter((todo) => todo.list !== 'work'), files, base })
   assert.deepEqual(removedHere.deletes, ['Work.md'])

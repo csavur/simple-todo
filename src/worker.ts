@@ -432,6 +432,8 @@ function start(
       sayOnce(`vault folder ${vaultFolder} is not there: not syncing`)
       return
     }
+    let moved: { title: string; count: number }[] = []
+    let firstList = ''
     await changeTodos(async (todos) => {
       const [files, storedPrefs, storedBase] = await Promise.all([
         disk.read(),
@@ -471,10 +473,20 @@ function start(
         await orca.storage.set(VAULT_KEY, result.base as never)
       }
       sayOnce(result.notes.join('\n'))
+      moved = result.moved
+      firstList = result.lists[0]?.title ?? ''
       // A to-do typed in a note gets its address here, as one from the inbox does; the next sync
       // writes it into the note, for the other machines.
       return JSON.stringify(result.todos) === JSON.stringify(todos) ? todos : withAddresses(result.todos)
     })
+    // A list whose note went from the vault: said aloud, as its to-dos moved somewhere else.
+    if (moved.length > 0) {
+      const what = moved.map(({ title, count }) => `"${title}" (${count} to-do${count === 1 ? '' : 's'})`).join(', ')
+      await orca.host.call('notifications.show', {
+        title: moved.length === 1 ? 'A list was removed in Obsidian' : 'Lists were removed in Obsidian',
+        body: `${what}: moved to "${firstList}".`
+      })
+    }
   }
 
   const guarded = (name: string, run: () => Promise<void>) => (): Promise<void> =>

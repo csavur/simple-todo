@@ -54,7 +54,7 @@ Every few seconds the plugin brings the folder and the panel into step:
 
 A note is a list only if its frontmatter has `simple-todo-list: <id>`. The plugin writes that line, and never reads, changes or removes other notes in the folder. Frontmatter and text above the first to-do are kept; other headings among the to-dos are not. To start a new list from Obsidian, copy a list note and give it a new name and id.
 
-Two safety rules: a folder that is not there (an unplugged drive) is not synced, and a folder that held list notes and now holds none is left alone rather than read as "every list was deleted". Deleting a list's note in the vault deletes that list, except the first list, whose note is written again.
+Two safety rules: a folder that is not there (an unplugged drive) is not synced, and a folder that held list notes and now holds none is left alone rather than read as "every list was deleted". Deleting a list's note in the vault removes that list, but not its to-dos: they move to the first list, and a notification says so. The first list's own note is written again.
 
 Obsidian Sync only syncs while Obsidian is running, so open Obsidian on a machine before expecting its to-dos to arrive.
 
