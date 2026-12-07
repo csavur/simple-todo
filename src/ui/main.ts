@@ -756,13 +756,27 @@ function newList(): void {
   input?.select()
 }
 
-function deleteCurrentList(): void {
-  const id = state.prefs.list
-  state.confirmList = false
-  state.popover = null
+/** Deletes a list and its to-dos; the first list is never deleted. */
+function deleteList(id: string): void {
+  state.confirmList = null
+  if (id === DEFAULT_LIST || !state.prefs.lists.some((list) => list.id === id)) {
+    return render(['header'])
+  }
   setTodos(state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) !== id))
   setPrefs(removeList(state.prefs, id))
+  // The menu stays open on the lists that are left.
   render()
+}
+
+/** Renames a list in place, in the header: shows it first when it is not the one shown. */
+function renameListAt(id: string): void {
+  if (id !== state.prefs.list) {
+    setPrefs({ list: id })
+    state.row = null
+    state.confirmClear = false
+    render()
+  }
+  startRename()
 }
 
 /** Offers text as a file to save. Orca shows its save dialog; the plugin never learns the path. */
@@ -921,20 +935,26 @@ function onAct(act: string, target: HTMLElement): void {
       return startRename()
     case 'lists-toggle':
       state.popover = state.popover === 'lists' ? null : 'lists'
-      state.confirmList = false
+      state.confirmList = null
+      state.listsMore = false
       return render(['header', 'summary'])
+    case 'lists-more':
+      state.listsMore = !state.listsMore
+      return render(['header'])
+    case 'list-rename':
+      return renameListAt(value)
     case 'list-pick':
       return pickList(value)
     case 'list-new':
       return newList()
     case 'list-delete':
-      state.confirmList = true
+      state.confirmList = value
       return render(['header'])
     case 'list-delete-no':
-      state.confirmList = false
+      state.confirmList = null
       return render(['header'])
     case 'list-delete-yes':
-      return deleteCurrentList()
+      return deleteList(value)
     case 'export-markdown':
       return saveFile(
         fileName(currentList(state.prefs).title, 'md'),

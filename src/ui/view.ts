@@ -217,33 +217,44 @@ export function listsPopover(state: UiState): string {
   const current = currentList(state.prefs)
   const openIn = (id: string) =>
     state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) === id && !todo.done && todo.archivedAt === undefined).length
+  const all = (id: string) => state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) === id).length
+  // Each list with its own rename and delete, shown when pointed at: no need to open a list to
+  // change it. The first list is never deleted.
   const lists = state.prefs.lists
-    .map(
-      (list) =>
-        `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${list.id === current.id}" data-act="list-pick" data-value="${e(list.id)}"><span class="tick">${list.id === current.id ? icon('check') : ''}</span><span class="grow truncate">${e(list.title)}</span><span class="count">${openIn(list.id)}</span></button>`
-    )
+    .map((list) => {
+      const title = e(list.title)
+      if (state.confirmList === list.id) {
+        const count = all(list.id)
+        return `<div class="menu-confirm"><span class="grow">Delete "${title}"${count > 0 ? ` and its ${count} to-do${count === 1 ? '' : 's'}` : ''}?</span>
+            <button class="text-button" type="button" data-act="list-delete-no">Keep</button>
+            <button class="text-button danger" type="button" data-act="list-delete-yes" data-value="${e(list.id)}">Delete</button></div>`
+      }
+      return `<div class="list-row">
+        <button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${list.id === current.id}" data-act="list-pick" data-value="${e(list.id)}"><span class="tick">${list.id === current.id ? icon('check') : ''}</span><span class="grow truncate">${title}</span><span class="count">${openIn(list.id)}</span></button>
+        <span class="list-row-actions">
+          ${iconButton('list-rename', 'edit', `Rename "${list.title}"`, `data-value="${e(list.id)}"`)}
+          ${list.id === DEFAULT_LIST ? '' : iconButton('list-delete', 'trash', `Delete "${list.title}"`, `data-value="${e(list.id)}"`)}
+        </span>
+      </div>`
+    })
     .join('')
   const item = (act: string, name: IconName, label: string, className = '') =>
     `<button class="menu-item ${className}" type="button" role="menuitem" data-act="${act}">${icon(name, 'lead')}<span class="grow">${label}</span></button>`
-  const remove =
-    current.id === DEFAULT_LIST
-      ? ''
-      : state.confirmList
-        ? `<div class="menu-confirm"><span class="grow">Delete "${e(current.title)}" and its to-dos?</span>
-            <button class="text-button" type="button" data-act="list-delete-no">Keep</button>
-            <button class="text-button danger" type="button" data-act="list-delete-yes">Delete</button></div>`
-        : item('list-delete', 'trash', 'Delete this list', 'danger')
+  const more = state.listsMore
+    ? `<div class="menu-sub-items">
+        ${item('export-markdown', 'download', 'Export this list (Markdown)')}
+        ${item('export-json', 'download', 'Export a backup (JSON)')}
+        ${item('import', 'upload', 'Import a file…')}
+        ${item('copy-inbox', 'copy', 'Copy instructions for agents')}
+      </div>`
+    : ''
   return `<div class="popover lists-popover" role="menu">
     <div class="menu-head"><span class="menu-title">Lists</span></div>
     ${lists}
     ${item('list-new', 'plus', 'New list')}
     <div class="menu-rule"></div>
-    ${item('title-edit', 'edit', 'Rename this list')}
-    ${item('export-markdown', 'download', 'Export as Markdown')}
-    ${item('export-json', 'download', 'Export a backup (JSON)')}
-    ${item('import', 'upload', 'Import a file…')}
-    ${item('copy-inbox', 'copy', 'Copy instructions for agents')}
-    ${remove ? `<div class="menu-rule"></div>${remove}` : ''}
+    <button class="menu-item" type="button" role="menuitem" data-act="lists-more" aria-expanded="${state.listsMore}">${icon('download', 'lead')}<span class="grow">Export and import</span>${icon('chevron', `caret${state.listsMore ? ' open' : ''}`)}</button>
+    ${more}
   </div>`
 }
 
