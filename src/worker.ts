@@ -31,7 +31,7 @@ import { runOrcaCli, type OrcaCli } from './worker/cli.ts'
 import { inboxFile, type InboxFile } from './worker/files.ts'
 import { listRemoteProjects, mergeProjects } from './worker/remote.ts'
 import { syncSkill } from './worker/skill.ts'
-import { vaultDiskAt, writeObsidianStyle, type VaultDisk } from './worker/vault.ts'
+import { vaultDiskAt, type VaultDisk } from './worker/vault.ts'
 import { parseBase, syncVault } from './core/vault.ts'
 import { parsePrefs } from './ui/state.ts'
 
@@ -95,8 +95,6 @@ export interface WorkerOptions {
   skillHome?: string
   /** The vault folder on disk; tests stand in for it. */
   vaultDisk?: (folder: string) => VaultDisk
-  /** Writes the CSS snippet into the vault a folder is in; tests stand in for it. */
-  obsidianStyle?: (folder: string) => Promise<string | null>
   /** Whether to keep looking on timers. Tests turn them off and call for a look themselves. */
   timers?: boolean
 }
@@ -291,21 +289,6 @@ function start(
   orca.panels.handle('vault.check', async ({ folder }) => ({
     exists: await (options.vaultDisk ?? vaultDiskAt)(folder).exists()
   }))
-
-  // Only when the person asks: it writes into the vault's own Obsidian settings folder.
-  orca.panels.handle('vault.style', () =>
-    attempt(async () => {
-      const { vaultFolder } = await settings()
-      if (!vaultFolder) {
-        throw new Error('Set the Obsidian vault folder first.')
-      }
-      const path = await (options.obsidianStyle ?? writeObsidianStyle)(vaultFolder)
-      if (!path) {
-        throw new Error(`No Obsidian vault holds ${vaultFolder}: Obsidian keeps a .obsidian folder at a vault's top.`)
-      }
-      return { path }
-    })
-  )
 
   // The panel's changes, applied to the list as it stands, in the same queue as the worker's own.
   orca.panels.handle('todos.change', (change) =>

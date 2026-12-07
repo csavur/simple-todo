@@ -244,13 +244,6 @@ export function listsPopover(state: UiState): string {
           <button class="text-button" type="button" data-act="vault-cancel">Cancel</button>
           <button class="text-button" type="button" data-act="vault-save">Save</button>
         </div>
-        ${
-          state.vaultFolder
-            ? `<div class="menu-rule"></div>
-        <button class="menu-item" type="button" data-act="vault-style">${icon('palette', 'lead')}<span class="grow">Add the Simple Todo look to Obsidian</span></button>
-        <div class="menu-hint">Writes a CSS snippet into the vault: due days as Today or 2d overdue, priorities as flags, projects as pills, in Reading view. Turn on "simple-todo" in Obsidian's Appearance settings, under CSS snippets. Due days and priorities need the Tasks plugin.</div>`
-            : ''
-        }
       </div>
     </div>`
   }

@@ -1,7 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './types.ts'
 import { dayOf } from './todos.ts'
-import { OBSIDIAN_SNIPPET } from './obsidianStyle.ts'
 import { parseLine, parseNote, renderItem, renderNote, safeName, syncVault, type VaultBase, type VaultFile, type VaultSyncInput } from './vault.ts'
 
 const TODAY = '2026-03-04'
@@ -201,25 +200,6 @@ test('a to-do\'s text goes into the note as it is, and comes back the same', () 
   // Edited in Obsidian: what the line says now, nothing taken out.
   const edited = edit(start.writes, 'Home.md', (text) => text.replace('- [ ] # Hello', '- [ ] # Hello there'))
   assert.equal(run({ todos: typed, files: edited, base: start.base }).todos[0].text, '# Hello there\n- Test\n-')
-})
-
-test('the Obsidian snippet says due days, priorities and projects as the panel does', () => {
-  for (const part of [
-    '.task-due[data-task-due="today"] > span::after',
-    'content: "📅 Today"',
-    'content: "📅 Tomorrow"',
-    'content: "📅 In 3 days"',
-    'content: "📅 2d overdue"',
-    'content: "📅 Overdue"',
-    'content: "⚑ Urgent"',
-    'a.tag[href^="#project/"]',
-    // Only open to-dos: a done one's due day is past caring.
-    '[data-task-status-type="TODO"]'
-  ]) {
-    assert.ok(OBSIDIAN_SNIPPET.includes(part), part)
-  }
-  // Further than a week: the date itself, not replaced.
-  assert.ok(OBSIDIAN_SNIPPET.includes(':not([data-task-due="future-far"]) > span'))
 })
 
 test('a comment of the person\'s own, naming no to-do, stays part of the text', () => {

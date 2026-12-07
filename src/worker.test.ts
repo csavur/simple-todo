@@ -767,25 +767,6 @@ test('a preference the panel changes is stored over the lists the vault changed 
   await worker.deactivate()
 })
 
-test('writes the Obsidian snippet only for a vault folder that is set and in a vault', async () => {
-  const written: string[] = []
-  const style = async (folder: string) => {
-    written.push(folder)
-    return folder.startsWith('/vault') ? '/vault/.obsidian/snippets/simple-todo.css' : null
-  }
-  const unset = await mountWorker(createWorker(cli, { ...quiet, obsidianStyle: style }), { host: mockHost() })
-  assert.equal((await unset.request('vault.style')).ok, false)
-  await unset.deactivate()
-  const set = await mountWorker(createWorker(cli, { ...quiet, obsidianStyle: style }), { host: mockHost({ settings: { vaultFolder: '/vault/Todo' } }) })
-  assert.deepEqual(await set.request('vault.style'), { ok: true, path: '/vault/.obsidian/snippets/simple-todo.css' })
-  await set.deactivate()
-  const outside = await mountWorker(createWorker(cli, { ...quiet, obsidianStyle: style }), { host: mockHost({ settings: { vaultFolder: '/elsewhere' } }) })
-  const refused = await outside.request('vault.style')
-  assert.ok(!refused.ok && refused.error.includes('No Obsidian vault holds /elsewhere'))
-  assert.deepEqual(written, ['/vault/Todo', '/elsewhere'])
-  await outside.deactivate()
-})
-
 test('a vault folder that is not there is not synced', async () => {
   const vault = fakeVault(false)
   const host = mockHost({ storage: { todos }, settings: { vaultFolder: '/vault/Todo' } })
