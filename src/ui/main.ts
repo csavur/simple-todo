@@ -756,6 +756,17 @@ function startVaultEdit(): void {
   input?.select()
 }
 
+/** Writes Simple Todo's CSS snippet into the vault, for the person to turn on in Obsidian. */
+async function addObsidianStyle(): Promise<void> {
+  const outcome = await ask(orca.plugin.request('vault.style'))
+  showToast(
+    outcome.ok ? 'success' : 'danger',
+    outcome.ok
+      ? 'Added. In Obsidian, turn on "simple-todo" in Settings, Appearance, CSS snippets.'
+      : `Could not add the look: ${outcome.error}`
+  )
+}
+
 /** Saves the folder in the box as the vault folder setting, once the worker has found it. */
 async function saveVault(): Promise<void> {
   const input = document.querySelector<HTMLInputElement>('[data-input="vault"]')
@@ -1050,6 +1061,8 @@ function onAct(act: string, target: HTMLElement): void {
       return render(['header'])
     case 'vault-save':
       return void saveVault()
+    case 'vault-style':
+      return void addObsidianStyle()
     case 'search-toggle':
       return setSearching(!state.searching)
     case 'form-submit':

@@ -74,6 +74,8 @@ declare module 'orca' {
     }
     /** Whether a folder is there, before it is saved as the vault folder. */
     'vault.check': { input: { folder: string }; output: { exists: boolean } }
+    /** Writes Simple Todo's CSS snippet into the vault the vault folder is in; answers where. */
+    'vault.style': { output: Outcome<{ path: string }> }
     /** The file agents append to-dos to. */
     'inbox.path': { output: { path: string } }
     /** Applies what the panel changed in the list to the list as it stands, in turn with the

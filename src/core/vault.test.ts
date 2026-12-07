@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './types.ts'
 import { dayOf } from './todos.ts'
+import { OBSIDIAN_SNIPPET } from './obsidianStyle.ts'
 import { parseLine, parseNote, renderItem, renderNote, safeName, syncVault, type VaultBase, type VaultFile, type VaultSyncInput } from './vault.ts'
 
 const TODAY = '2026-03-04'
@@ -190,6 +191,41 @@ test('a note in the first format is read, and rewritten in the new one without b
   const result = run({ files: [{ name: 'Home.md', text: old }, ...first().files.slice(1)], base: was })
   assert.deepEqual(result.todos, todos)
   assert.ok(result.writes.some((file) => file.name === 'Home.md' && file.text.includes('- [ ] Fix login %%id:a created:1%% #bug #project/web-app ⏫ 📅 2026-03-05')))
+})
+
+test('a title written as a heading reads as any other task in the note, and keeps its # in the plugin', () => {
+  const titled: Todo[] = [{ id: 'h', text: '## Hello\n- Test', done: false, createdAt: 1 }]
+  const start = run({ todos: titled })
+  assert.ok(start.writes[0].text.includes('- [ ] Hello %%id:h created:1%%\n  - Test'))
+  // Unchanged, and then edited in Obsidian: the plugin's copy keeps its heading.
+  assert.deepEqual(run({ todos: titled, files: start.writes, base: start.base }).todos, titled)
+  const edited = edit(start.writes, 'Home.md', (text) => text.replace('- [ ] Hello', '- [ ] Hello there'))
+  assert.equal(run({ todos: titled, files: edited, base: start.base }).todos[0].text, '## Hello there\n- Test')
+})
+
+test('an empty bullet left at the end of a line\'s notes in Obsidian is dropped', () => {
+  const { files, base } = first()
+  const typed = edit(files, 'Home.md', (text) => text.replace('## Done', '- [ ] Pack\n  - socks\n  -\n\n## Done'))
+  assert.equal(run({ files: typed, base }).todos.find((todo) => todo.text.startsWith('Pack'))?.text, 'Pack\n- socks')
+})
+
+test('the Obsidian snippet says due days, priorities and projects as the panel does', () => {
+  for (const part of [
+    '.task-due[data-task-due="today"] > span::after',
+    'content: "📅 Today"',
+    'content: "📅 Tomorrow"',
+    'content: "📅 In 3 days"',
+    'content: "📅 2d overdue"',
+    'content: "📅 Overdue"',
+    'content: "⚑ Urgent"',
+    'a.tag[href^="#project/"]',
+    // Only open to-dos: a done one's due day is past caring.
+    '[data-task-status-type="TODO"]'
+  ]) {
+    assert.ok(OBSIDIAN_SNIPPET.includes(part), part)
+  }
+  // Further than a week: the date itself, not replaced.
+  assert.ok(OBSIDIAN_SNIPPET.includes(':not([data-task-due="future-far"]) > span'))
 })
 
 test('a comment of the person\'s own, naming no to-do, stays part of the text', () => {

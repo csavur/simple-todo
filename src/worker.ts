@@ -4,7 +4,7 @@
 // Workspaces of this Orca go through the plugin host API. Paired Orca servers, and the list of
 // running agents beyond the focused workspace, are only reachable through the `orca` CLI.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { dayOf, parseTodos, statusBarOf, summaryOf, titleOf } from './core/todos.ts'
+import { dayOf, parseTodos, statusBarOf, summaryOf, tidyText, titleOf } from './core/todos.ts'
 import { homedir } from 'node:os'
 import { skillText } from './core/skill.ts'
 import { applyChange, parseChange } from './core/listChange.ts'
@@ -31,7 +31,7 @@ import { runOrcaCli, type OrcaCli } from './worker/cli.ts'
 import { inboxFile, type InboxFile } from './worker/files.ts'
 import { listRemoteProjects, mergeProjects } from './worker/remote.ts'
 import { syncSkill } from './worker/skill.ts'
-import { vaultDiskAt, type VaultDisk } from './worker/vault.ts'
+import { vaultDiskAt, writeObsidianStyle, type VaultDisk } from './worker/vault.ts'
 import { parseBase, syncVault } from './core/vault.ts'
 import { parsePrefs } from './ui/state.ts'
 
@@ -95,6 +95,8 @@ export interface WorkerOptions {
   skillHome?: string
   /** The vault folder on disk; tests stand in for it. */
   vaultDisk?: (folder: string) => VaultDisk
+  /** Writes the CSS snippet into the vault a folder is in; tests stand in for it. */
+  obsidianStyle?: (folder: string) => Promise<string | null>
   /** Whether to keep looking on timers. Tests turn them off and call for a look themselves. */
   timers?: boolean
 }
@@ -237,8 +239,17 @@ function start(
     return given.todos
   }
 
-  // To-dos kept from before addresses get theirs.
-  void changeTodos(withAddresses).catch((error: unknown) => orca.log(`addresses failed: ${messageOf(error)}`))
+  /** The list without the empty bullets to-dos ended with: saved before they were dropped on saving. */
+  function tidied(todos: readonly Todo[]): readonly Todo[] {
+    const next = todos.map((todo) => {
+      const text = tidyText(todo.text)
+      return text === todo.text ? todo : { ...todo, text }
+    })
+    return next.some((todo, index) => todo !== todos[index]) ? next : todos
+  }
+
+  // To-dos kept from before get their addresses, and lose an empty bullet they ended with.
+  void changeTodos((todos) => withAddresses(tidied(todos))).catch((error: unknown) => orca.log(`addresses failed: ${messageOf(error)}`))
 
   // --- quick add ---------------------------------------------------------------------------
 
@@ -289,6 +300,21 @@ function start(
   orca.panels.handle('vault.check', async ({ folder }) => ({
     exists: await (options.vaultDisk ?? vaultDiskAt)(folder).exists()
   }))
+
+  // Only when the person asks: it writes into the vault's own Obsidian settings folder.
+  orca.panels.handle('vault.style', () =>
+    attempt(async () => {
+      const { vaultFolder } = await settings()
+      if (!vaultFolder) {
+        throw new Error('Set the Obsidian vault folder first.')
+      }
+      const path = await (options.obsidianStyle ?? writeObsidianStyle)(vaultFolder)
+      if (!path) {
+        throw new Error(`No Obsidian vault holds ${vaultFolder}: Obsidian keeps a .obsidian folder at a vault's top.`)
+      }
+      return { path }
+    })
+  )
 
   // The panel's changes, applied to the list as it stands, in the same queue as the worker's own.
   orca.panels.handle('todos.change', (change) =>
