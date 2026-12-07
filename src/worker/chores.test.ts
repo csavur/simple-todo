@@ -22,6 +22,10 @@ const todo = (id: string, extra: Partial<Todo> = {}): Todo => ({ id, text: `Task
 test('settings fall back to their defaults', () => {
   assert.deepEqual(parseSettings({}), DEFAULT_SETTINGS)
   assert.equal(DEFAULT_SETTINGS.completeOnReport, true)
+  // Writing into the person's skills folders is theirs to turn on.
+  assert.equal(DEFAULT_SETTINGS.agentSkill, false)
+  assert.equal(parseSettings({ agentSkill: true }).agentSkill, true)
+  assert.equal(parseSettings({ agentSkill: 'yes' }).agentSkill, false)
   assert.deepEqual(parseSettings({ promptPrefix: 'Do:', completeOnReport: false, archiveAfterDays: 3.9, dueReminders: false, agentSkill: false, vaultFolder: ' D:\\Vault\\Todo ' }), {
     promptPrefix: 'Do:',
     completeOnReport: false,

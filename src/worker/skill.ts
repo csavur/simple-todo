@@ -4,8 +4,8 @@
 //
 // These folders are the person's, so the worker only ever touches a copy it wrote and nobody
 // changed since. A skill of the same name that came another way (their dotfiles, a skills
-// manager) or that they edited is left exactly as it is.
-import { lstat, mkdir, readFile, readlink, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
+// manager) or that they edited is left exactly as it is, and one they deleted is not put back.
+import { lstat, mkdir, readFile, readlink, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { SKILL_NAME } from '../core/skill.ts'
 
@@ -18,6 +18,8 @@ export interface SkillSync {
   written: string | null
   /** What could not be done or was left alone, fit for the log. */
   notes: string[]
+  /** The copy the worker wrote is gone: the person removed it, and it is not put back. */
+  removed?: true
 }
 
 async function readIfThere(path: string): Promise<string | null> {
@@ -52,9 +54,26 @@ async function isOurLink(path: string): Promise<boolean> {
   }
 }
 
+/** Whether `path` is the link this module makes, and what it points to is gone. */
+async function isOurBrokenLink(path: string): Promise<boolean> {
+  if (!(await isOurLink(path))) {
+    return false
+  }
+  try {
+    await stat(path)
+    return false
+  } catch {
+    return true
+  }
+}
+
 /**
  * Brings the installed skill in line with `enabled`: writes or updates it, or removes it.
- * `written` is what the last call answered, kept by the caller between runs.
+ * `written` is what the last call answered, kept by the caller between runs. A copy the worker
+ * wrote that is no longer there was removed by the person: it is not written again, and the
+ * answer says so with `removed`, so the caller can stop asking until the person turns the
+ * setting off and on again. The links are made only along with a new copy, so a link the
+ * person removed is not put back either.
  */
 export async function syncSkill(home: string, text: string, enabled: boolean, written: string | null): Promise<SkillSync> {
   const folder = join(home, '.agents', 'skills', SKILL_NAME)
@@ -84,8 +103,19 @@ export async function syncSkill(home: string, text: string, enabled: boolean, wr
     }
   }
 
+  if (found === null && written !== null) {
+    // Ours was there and someone took it away. Tidy the links of ours it leaves pointing nowhere.
+    for (const { link } of links) {
+      if (await isOurBrokenLink(link)) {
+        await rm(link, { force: true }).catch(() => undefined)
+      }
+    }
+    return { written: null, notes, removed: true }
+  }
+
+  const fresh = found === null
   let next = written
-  if (found === null || (ours && found !== text)) {
+  if (fresh || (ours && found !== text)) {
     try {
       await mkdir(folder, { recursive: true })
       // Written whole or not at all: an agent never reads half a skill.
@@ -104,6 +134,9 @@ export async function syncSkill(home: string, text: string, enabled: boolean, wr
     return { written: null, notes }
   }
 
+  if (!fresh) {
+    return { written: next, notes }
+  }
   for (const { skills, link } of links) {
     // An agent without a skills folder is not installed, or keeps its skills elsewhere.
     if (!(await occupied(skills)) || (await occupied(link))) {

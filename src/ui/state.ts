@@ -324,6 +324,10 @@ export interface UiState {
   vaultFolder: string
   /** Whether the list menu shows the box to set the vault folder. */
   editingVault: boolean
+  /** The "Let agents add to-dos" setting: whether the worker keeps the agent skill installed. */
+  agentSkill: boolean
+  /** The worker found the skill it installed removed by hand, and leaves it removed. */
+  skillRemoved: boolean
   /** Whether the search box is showing; the header's search icon opens it. */
   searching: boolean
   /** Orca's projects, here and on paired servers. */
@@ -356,6 +360,8 @@ export function initialState(): UiState {
     renaming: false,
     vaultFolder: '',
     editingVault: false,
+    agentSkill: false,
+    skillRemoved: false,
     searching: false,
     projects: [],
     adding: false,

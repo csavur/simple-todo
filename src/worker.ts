@@ -6,7 +6,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { dayOf, parseTodos, statusBarOf, summaryOf, titleOf } from './core/todos.ts'
 import { homedir } from 'node:os'
-import { skillText } from './core/skill.ts'
+import { SKILL_REMOVED_KEY, skillText } from './core/skill.ts'
 import { applyChange, parseChange } from './core/listChange.ts'
 import { findTodo, parseRefState, REFS_KEY, withRefs } from './core/refs.ts'
 import { AGENT_OUTCOMES, AGENT_STATES, DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type AgentLink, type AgentOutcome, type AgentState, type Todo } from './core/types.ts'
@@ -43,8 +43,7 @@ const SKILL_KEY = 'skill'
 /** What was in step with the vault folder at the last sync. */
 const VAULT_KEY = 'vault'
 
-/** How often the worker looks: at the inbox, at the agents to-dos were sent to, and at the clock
- *  (which is also how often it checks the agent skill). */
+/** How often the worker looks: at the inbox, at the agents to-dos were sent to, and at the clock. */
 const INBOX_MS = 5_000
 const AGENTS_MS = 20_000
 const CHORES_MS = 60_000
@@ -393,19 +392,38 @@ function start(
     }
   }
 
-  /** Installs, updates or removes the agent skill, as the setting says. */
+  /**
+   * Installs, updates or removes the agent skill, as the setting says. Runs when the worker
+   * starts and when the setting changes, never on a timer. A skill the person removed by hand
+   * stays removed until they turn the setting off, which forgets that, and on again.
+   */
   let skillNotes = ''
   async function keepSkill(): Promise<void> {
     if (options.skillHome === undefined) {
       return
     }
     const { agentSkill } = await settings()
+    if ((await orca.storage.get(SKILL_REMOVED_KEY)) === true) {
+      if (agentSkill) {
+        return
+      }
+      await orca.storage.delete(SKILL_REMOVED_KEY)
+    }
     const stored = await orca.storage.get(SKILL_KEY)
     const before = typeof stored === 'string' ? stored : null
-    const { written, notes } = await syncSkill(options.skillHome, skillText(), agentSkill, before)
+    const { written, notes, removed } = await syncSkill(options.skillHome, skillText(), agentSkill, before)
+    if (removed) {
+      await orca.storage.set(SKILL_REMOVED_KEY, true)
+    }
     if (written !== before) {
       await (written === null ? orca.storage.delete(SKILL_KEY) : orca.storage.set(SKILL_KEY, written))
-      orca.log(written === null ? 'removed the agent skill' : 'installed the agent skill')
+      orca.log(
+        removed
+          ? 'the agent skill was removed by hand: it stays removed until "Let agents add to-dos" is turned off and on again'
+          : written === null
+            ? 'removed the agent skill'
+            : 'installed the agent skill'
+      )
     }
     // Said once, not on every look.
     if (notes.join('\n') !== skillNotes) {
@@ -512,9 +530,7 @@ function start(
           setInterval(() => void lookAtInbox(), INBOX_MS),
           setInterval(() => void lookAtAgents(), AGENTS_MS),
           setInterval(() => void lookAtClock(), CHORES_MS),
-          setInterval(() => void lookAtVault(), VAULT_MS),
-          // The setting is heard as it changes; this puts back a skill that was removed by hand.
-          setInterval(() => void lookAtSkill(), CHORES_MS)
+          setInterval(() => void lookAtVault(), VAULT_MS)
         ]
   if (options.timers !== false) {
     void lookAtInbox()

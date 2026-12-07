@@ -290,6 +290,12 @@ export function listsPopover(state: UiState): string {
     </div>`
   }
   const vault = `<button class="menu-item" type="button" role="menuitem" data-act="vault-edit" title="${e(state.vaultFolder || 'Keep the lists in an Obsidian vault')}">${icon('folder', 'lead')}<span class="grow menu-two"><span>Obsidian vault…</span><span class="menu-sub truncate">${state.vaultFolder ? e(state.vaultFolder) : 'Off'}</span></span></button>`
+  const skillState = !state.agentSkill ? 'Off' : state.skillRemoved ? 'On, but you deleted the skill' : 'On'
+  const skill = `<button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="${state.agentSkill}" data-act="skill-toggle" title="${e(
+    state.skillRemoved && state.agentSkill
+      ? 'Turn off and on again to put the skill back'
+      : 'Keeps a skill in ~/.agents/skills, linked into ~/.claude/skills, that tells coding agents how to add a to-do'
+  )}">${icon('agent', 'lead')}<span class="grow menu-two"><span>Let agents add to-dos</span><span class="menu-sub truncate">${skillState}</span></span></button>`
   const more = state.listsMore
     ? `<div class="menu-sub-items">
         ${state.allLists ? '' : item('export-markdown', 'download', 'Export this list (Markdown)')}
@@ -308,6 +314,7 @@ export function listsPopover(state: UiState): string {
     ${more}
     <div class="menu-rule"></div>
     ${vault}
+    ${skill}
   </div>`
 }
 

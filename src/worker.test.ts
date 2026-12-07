@@ -1,7 +1,7 @@
 // Runs src/worker.ts's activate(orca) with the orca object Orca passes, over a mock host.
 import { atom, Button, h, update } from 'orca'
 import { assert, hostError, mockHost, mount, mountWorker, test } from 'orca/testing'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { skillText } from './core/skill.ts'
@@ -432,6 +432,42 @@ test('keeps the agent skill installed while the setting is on, and removes it wh
   await handle.look()
   await assert.rejects(readFile(file, 'utf8'))
   assert.equal(host.data().storage.skill, undefined)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('installs no agent skill until the setting is turned on', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'simple-todo-'))
+  const host = mockHost({ storage: { todos }, results: { 'settings.get': () => ({ settings: {} }) } })
+  const handle = createWorker(cli, { inbox: fakeInbox(), timers: false, skillHome: home })
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  await assert.rejects(readFile(join(home, '.agents', 'skills', 'simple-todo', 'SKILL.md'), 'utf8'))
+  assert.equal(host.data().storage.skill, undefined)
+  await worker.deactivate()
+})
+
+test('a skill removed by hand stays removed until the setting is turned off and on again', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'simple-todo-'))
+  const file = join(home, '.agents', 'skills', 'simple-todo', 'SKILL.md')
+  let agentSkill = true
+  const host = mockHost({ storage: { todos }, results: { 'settings.get': () => ({ settings: { agentSkill } }) } })
+  const handle = createWorker(cli, { inbox: fakeInbox(), timers: false, skillHome: home })
+  const worker = await mountWorker(handle, { host })
+  await handle.look()
+  assert.equal(await readFile(file, 'utf8'), skillText())
+  await rm(join(home, '.agents', 'skills', 'simple-todo'), { recursive: true })
+  await handle.look()
+  await handle.look()
+  await assert.rejects(readFile(file, 'utf8'))
+  assert.equal(host.data().storage.skill, undefined)
+  assert.equal(host.data().storage.skillRemoved, true)
+  agentSkill = false
+  await handle.look()
+  assert.equal(host.data().storage.skillRemoved, undefined)
+  agentSkill = true
+  await handle.look()
+  assert.equal(await readFile(file, 'utf8'), skillText())
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

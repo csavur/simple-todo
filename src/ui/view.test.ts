@@ -552,6 +552,20 @@ test('the toast shows a message, escaped', () => {
   assert.ok(toast(stateOf({ toast: { tone: 'neutral', text: 'Deleted.', undo: [] } })).includes('data-act="undo">Undo</button>'))
 })
 
+test('the list menu shows whether agents can add to-dos, and turns it on and off', () => {
+  const off = listsPopover(stateOf({}))
+  assert.ok(off.includes('role="menuitemcheckbox" aria-checked="false" data-act="skill-toggle"'))
+  assert.ok(off.includes('<span>Let agents add to-dos</span><span class="menu-sub truncate">Off</span>'))
+  const on = listsPopover(stateOf({ agentSkill: true }))
+  assert.ok(on.includes('aria-checked="true" data-act="skill-toggle"'))
+  assert.ok(on.includes('<span class="menu-sub truncate">On</span>'))
+  const removed = listsPopover(stateOf({ agentSkill: true, skillRemoved: true }))
+  assert.ok(removed.includes('On, but you deleted the skill'))
+  assert.ok(removed.includes('title="Turn off and on again to put the skill back"'))
+  // Removed while off says nothing: turning it on installs it.
+  assert.ok(listsPopover(stateOf({ skillRemoved: true })).includes('<span class="menu-sub truncate">Off</span>'))
+})
+
 test('the list menu shows the vault folder, and a box to set it', () => {
   const off = listsPopover(stateOf({}))
   assert.ok(off.includes('data-act="vault-edit"'))

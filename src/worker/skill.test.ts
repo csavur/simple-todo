@@ -1,5 +1,5 @@
 // Against a real folder standing in for the home folder: links and renames are the point.
-import { mkdir, mkdtemp, readFile, readlink, lstat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readlink, lstat, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
@@ -33,6 +33,28 @@ test('installs the skill, links it for an agent with its own skills folder, and 
   assert.equal(await readFile(skillFile(home), 'utf8'), 'two')
   // In step: nothing to do.
   assert.deepEqual(await syncSkill(home, 'two', true, 'two'), { written: 'two', notes: [] })
+})
+
+test('a skill the person removed is not put back, and the link it leaves pointing nowhere goes', async () => {
+  const home = await newHome()
+  await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+  await syncSkill(home, 'one', true, null)
+  await rm(join(home, '.agents', 'skills', 'simple-todo'), { recursive: true })
+  assert.deepEqual(await syncSkill(home, 'one', true, 'one'), { written: null, notes: [], removed: true })
+  assert.equal(await there(skillFile(home)), false)
+  assert.equal(await there(claudeLink(home)), false)
+  assert.equal(await there(join(home, '.claude', 'skills')), true)
+})
+
+test('a link the person removed is not put back, even when the skill is updated', async () => {
+  const home = await newHome()
+  await mkdir(join(home, '.claude', 'skills'), { recursive: true })
+  await syncSkill(home, 'one', true, null)
+  await rm(claudeLink(home))
+  assert.deepEqual(await syncSkill(home, 'one', true, 'one'), { written: 'one', notes: [] })
+  assert.deepEqual(await syncSkill(home, 'two', true, 'one'), { written: 'two', notes: [] })
+  assert.equal(await readFile(skillFile(home), 'utf8'), 'two')
+  assert.equal(await there(claudeLink(home)), false)
 })
 
 test('without an agent skills folder there is no link', async () => {
