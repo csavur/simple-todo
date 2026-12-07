@@ -17,7 +17,7 @@ import {
 const AGENT_STATE_LABELS: Record<AgentState, string> = {
   working: 'working',
   blocked: 'needs you',
-  waiting: 'waiting',
+  waiting: 'needs you',
   done: 'finished',
   gone: 'closed'
 }
@@ -39,6 +39,11 @@ export function agentStatus(todo: Todo): AgentStatus | null {
   if (!agent) {
     return null
   }
+  // A ticked to-do is no longer followed, so its agent's last state may be long out of date: only
+  // what the agent itself said about it still holds.
+  if (todo.done) {
+    return agent.report?.kind === 'done' ? { label: 'reported done', tone: 'done' } : null
+  }
   // Stuck holds until the agent is at work again, after the person has answered it.
   if (agent.report?.kind === 'stuck' && agent.state !== 'working') {
     return { label: 'stuck', tone: 'blocked' }
@@ -54,9 +59,6 @@ export function agentStatus(todo: Todo): AgentStatus | null {
     if (!agent.started) {
       return null
     }
-    if (todo.done) {
-      return { label: 'finished', tone: 'done' }
-    }
     // How the run ended, when Orca said: a failed or cut-short run is not one to review as done.
     if (agent.outcome === 'failure') {
       return { label: 'failed', tone: 'failed' }
@@ -66,7 +68,8 @@ export function agentStatus(todo: Todo): AgentStatus | null {
     }
     return { label: 'review', tone: 'review' }
   }
-  return { label: AGENT_STATE_LABELS[agent.state], tone: agent.state }
+  // Orca says `blocked` or `waiting`, as the agent puts it; either way it waits on the person.
+  return { label: AGENT_STATE_LABELS[agent.state], tone: agent.state === 'waiting' ? 'blocked' : agent.state }
 }
 
 /** The tones of an agent that waits on the person: it asks, it is stuck, it failed, or it stopped without a word. */

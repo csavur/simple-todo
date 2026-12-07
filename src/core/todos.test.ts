@@ -98,6 +98,7 @@ test('a to-do needs the person when its agent asks, is stuck, failed, or stopped
   assert.equal(needsYou(todo('a')), false)
   assert.equal(needsYou(todo('a', { agent: { ...link, state: 'working' } })), false)
   assert.equal(needsYou(todo('a', { agent: { ...link, state: 'blocked' } })), true)
+  assert.equal(needsYou(todo('a', { agent: { ...link, state: 'waiting' } })), true)
   assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done' } })), true)
   assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', outcome: 'failure' } })), true)
   assert.equal(needsYou(todo('a', { agent: { ...link, state: 'done', report: { kind: 'stuck', text: 'key?', at: 1 } } })), true)

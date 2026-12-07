@@ -98,6 +98,10 @@ test('follows the agent a to-do was sent to', () => {
 
   // Its terminal closed.
   assert.equal(applyAgentStates(working, new Map(), here)[0].agent?.state, 'gone')
+  // Its terminal is there, but Orca reports no state: not known, rather than a guess; it was still seen working.
+  const unknown = applyAgentStates([todo('a', { agent: { ...link, state: 'waiting', started: true, outcome: 'failure' } })], new Map([['|t1', null]]), here)
+  assert.deepEqual(unknown[0].agent, { ...link, started: true })
+  assert.equal(applyAgentStates(unknown, new Map([['|t1', null]]), here), unknown)
   // Its server did not answer: nothing is assumed.
   const remote = [todo('r', { agent: { ...link, environmentId: 'env', state: 'working', started: true } })]
   assert.equal(applyAgentStates(remote, new Map(), here), remote)

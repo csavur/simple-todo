@@ -107,12 +107,15 @@ export async function sendToAgent(
   await cli([...args, `--text=${prompt}`, '--enter'])
 }
 
+/** An agent's state, or null for one whose terminal is there but whose state Orca does not report. */
+export type FoundState = AgentState | null
+
 /**
  * What the agents of one runtime are doing, by terminal. Orca reports an agent's state by pane
  * (`worktree ps`) and names terminals by handle (`terminal list`); the two meet on the tab and
- * pane ids. A terminal with no reported state is not in the answer.
+ * pane ids. A terminal with neither a reported state nor an agent in it is not in the answer.
  */
-async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise<Map<string, AgentState>> {
+async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise<Map<string, FoundState>> {
   const flag = environmentId ? [`--environment=${environmentId}`] : []
   const [ps, terminals] = await Promise.all([
     cli(['worktree', 'ps', ...flag]),
@@ -127,16 +130,17 @@ async function runtimeAgentStates(cli: OrcaCli, environmentId?: string): Promise
       }
     }
   }
-  const states = new Map<string, AgentState>()
+  const states = new Map<string, FoundState>()
   for (const terminal of ((terminals as { terminals?: unknown } | null)?.terminals as unknown[] | undefined) ?? []) {
     const { handle, tabId, leafId, agentIdentity } = (terminal ?? {}) as Record<string, unknown>
     if (typeof handle !== 'string') {
       continue
     }
     const state = byPane.get(`${tabId}:${leafId}`)
-    // A terminal that still runs an agent Orca reports no state for is there, doing nothing new.
+    // A terminal that still runs an agent Orca reports no state for is there, but what it is
+    // doing is not known: not "waiting", which Orca uses for an agent that waits on the person.
     if (state ?? (typeof agentIdentity === 'string' && agentIdentity)) {
-      states.set(`${environmentId ?? ''}|${handle}`, state ?? 'waiting')
+      states.set(`${environmentId ?? ''}|${handle}`, state ?? null)
     }
   }
   return states
@@ -150,8 +154,8 @@ export async function agentStates(
   cli: OrcaCli,
   environmentIds: readonly string[],
   log: (message: string) => void
-): Promise<{ states: Map<string, AgentState>; reachable: Set<string> }> {
-  const states = new Map<string, AgentState>()
+): Promise<{ states: Map<string, FoundState>; reachable: Set<string> }> {
+  const states = new Map<string, FoundState>()
   const reachable = new Set<string>()
   await Promise.all(
     environmentIds.map(async (id) => {

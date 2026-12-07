@@ -9,6 +9,7 @@ import { createWorker, groupProjects } from './worker.ts'
 import type { InboxFile } from './worker/files.ts'
 import { terminalIn } from './worker/agents.ts'
 import { reportFooter } from './worker/chores.ts'
+import { diffTodos } from './core/listChange.ts'
 import type { OrcaCli } from './worker/cli.ts'
 
 /** Every CLI call the worker made, and a stand-in CLI with one paired server. */
@@ -542,6 +543,26 @@ test('records on the to-do the agent it was sent to, by its id or its address', 
   assert.deepEqual({ ...agentOf('a'), sentAt: 0 }, { terminalId: 'term_l1', title: 'Fix login', sentAt: 0, workspaceId: 'w2', agent: 'codex' })
   await worker.request('agent.launch', { workspaceId: 'w1', agent: 'claude', prompt: 'Ship it', todoId: 'b', title: 'Claude Code' })
   assert.deepEqual({ ...agentOf('b'), sentAt: 0 }, { terminalId: 'term_new', title: 'Claude Code', sentAt: 0, workspaceId: 'w1', agent: 'claude' })
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('applies the panel\'s change to the list as it stands, keeping an agent\'s report stored meanwhile', async () => {
+  const stored = [
+    { id: 'a', ref: 'WEB-1', text: 'Fix it', done: false, createdAt: 1, agent: { terminalId: 'term_a', title: 'Fix', sentAt: 2 } },
+    { id: 'b', ref: 'WEB-2', text: 'Ship it', done: false, createdAt: 2 }
+  ]
+  const host = mockHost({ storage: { todos: stored as never } })
+  const inbox = fakeInbox('done WEB-1 Fixed the redirect\n')
+  const handle = createWorker(cli, { inbox, timers: false })
+  const worker = await mountWorker(handle, { host })
+  // The panel saw the list before the report, and edits "a" and takes "b" out.
+  const seen = stored.map((todo) => ({ ...todo })) as never[]
+  await handle.look()
+  const change = diffTodos(seen, [{ ...stored[0], text: 'Fix it now' }] as never[])
+  assert.deepEqual(await worker.request('todos.change', change), { ok: true })
+  const after = host.data().storage.todos as unknown as { id: string; text: string; done: boolean; agent?: { report?: { text: string } } }[]
+  assert.deepEqual(after.map((todo) => [todo.id, todo.text, todo.done, todo.agent?.report?.text]), [['a', 'Fix it now', true, 'Fixed the redirect']])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

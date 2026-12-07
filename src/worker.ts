@@ -7,6 +7,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { dayOf, parseTodos, statusBarOf, summaryOf, titleOf } from './core/todos.ts'
 import { homedir } from 'node:os'
 import { skillText } from './core/skill.ts'
+import { applyChange, parseChange } from './core/listChange.ts'
 import { findTodo, parseRefState, REFS_KEY, withRefs } from './core/refs.ts'
 import { AGENT_OUTCOMES, AGENT_STATES, DEFAULT_LIST, PREFS_KEY, TODOS_KEY, type AgentLink, type AgentOutcome, type AgentState, type Todo } from './core/types.ts'
 import type { OrcaProject, Outcome } from './protocol.ts'
@@ -253,6 +254,14 @@ function start(
   })
 
   orca.panels.handle('inbox.path', () => ({ path: inbox.path }))
+
+  // The panel's changes, applied to the list as it stands, in the same queue as the worker's own.
+  orca.panels.handle('todos.change', (change) =>
+    attempt(async () => {
+      await changeTodos((todos) => parseTodos(applyChange(todos, parseChange(change))))
+      return {}
+    })
+  )
 
   // --- looking, on a timer -----------------------------------------------------------------
 

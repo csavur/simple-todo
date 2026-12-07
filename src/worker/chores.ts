@@ -139,14 +139,14 @@ export function linkedTodos(todos: readonly Todo[]): Todo[] {
 
 /**
  * Brings each linked to-do up to date with what its agent is doing. `states` holds every agent
- * found; `reachable` names the runtimes that answered ('' is this Orca), so an agent on a
+ * found, null for one whose state Orca does not report; `reachable` names the runtimes that answered ('' is this Orca), so an agent on a
  * server that could not be asked keeps its last state instead of reading as gone. An agent
  * that stops is not taken to have finished: only its report ticks the to-do.
  * Answers the same array when nothing changes.
  */
 export function applyAgentStates(
   todos: readonly Todo[],
-  states: ReadonlyMap<string, AgentState>,
+  states: ReadonlyMap<string, AgentState | null>,
   reachable: ReadonlySet<string>
 ): readonly Todo[] {
   let changed = false
@@ -158,8 +158,9 @@ export function applyAgentStates(
     if (!reachable.has(link.environmentId ?? '')) {
       return todo
     }
-    const state = states.get(agentLinkKey(link)) ?? 'gone'
-    const updated = followed(todo, state)
+    const found = states.get(agentLinkKey(link))
+    // Not found: its terminal closed. Found without a state: there, doing what is not known.
+    const updated = found === null ? unknownState(todo) : followed(todo, found ?? 'gone')
     changed ||= updated !== todo
     return updated
   })
@@ -191,6 +192,16 @@ function followed(todo: Todo, state: AgentState, event?: { outcome?: AgentOutcom
       ...(sessionId ? { sessionId } : {})
     }
   }
+}
+
+/** The to-do with its agent there but its state not known; it keeps whether it was seen working. */
+function unknownState(todo: Todo): Todo {
+  const link = todo.agent as NonNullable<Todo['agent']>
+  if (link.state === undefined && link.outcome === undefined) {
+    return todo
+  }
+  const { state: _state, outcome: _outcome, ...rest } = link
+  return { ...todo, agent: rest }
 }
 
 /** What Orca's `agent.status.changed` says about an agent of this Orca. */

@@ -1,7 +1,8 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 // Only the worker may list and open workspaces, launch agents and type into terminals, so the
 // panel asks it to. The task list itself is not part of the contract: both sides read it from
-// the plugin's storage (see core/types.ts).
+// the plugin's storage (see core/types.ts); the panel's changes to it go through the worker.
+import type { ListChange } from './core/listChange.ts'
 
 export interface OrcaWorkspace {
   id: string
@@ -72,6 +73,9 @@ declare module 'orca' {
     }
     /** The file agents append to-dos to. */
     'inbox.path': { output: { path: string } }
+    /** Applies what the panel changed in the list to the list as it stands, in turn with the
+     *  worker's own changes, so neither wipes out the other (see core/listChange.ts). */
+    'todos.change': { input: ListChange; output: Outcome }
     /** Shows the terminal of the agent a to-do was sent to; when it has closed, resumes its
      *  session, else shows its workspace. Answers which it did. */
     'agent.open': { input: { todoId: string }; output: Outcome<{ how: 'focused' | 'resumed' | 'workspace' }> }

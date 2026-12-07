@@ -406,7 +406,12 @@ test('a card says what its agent reported, and asks for a review when it stopped
   assert.deepEqual(status({ ...link, state: 'blocked' }), { label: 'needs you', tone: 'blocked' })
   // Stopped: the person checks, unless they already ticked it.
   assert.deepEqual(status({ ...link, state: 'done' }), { label: 'review', tone: 'review' })
-  assert.deepEqual(status({ ...link, state: 'done' }, true), { label: 'finished', tone: 'done' })
+  // Ticked, it is no longer followed: an old state says nothing, only the agent's own report does.
+  assert.equal(status({ ...link, state: 'done' }, true), null)
+  assert.equal(status({ ...link, state: 'working' }, true), null)
+  assert.deepEqual(status({ ...link, state: 'working', report: { kind: 'done', text: 'ok', at: NOW } }, true), { label: 'reported done', tone: 'done' })
+  // Orca's "waiting" waits on the person, as "blocked" does.
+  assert.deepEqual(status({ ...link, state: 'waiting' }), { label: 'needs you', tone: 'blocked' })
   assert.equal(status({ ...link, started: false, state: 'done' }), null)
   // The agent's report says more than its terminal.
   const done = { kind: 'done' as const, text: 'Fixed <it>', at: NOW }

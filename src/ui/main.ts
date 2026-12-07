@@ -4,6 +4,7 @@
 import { completeTaskBox, continueList } from '../core/markdown.ts'
 import { toggleTaskBox } from '../core/markdownHtml.ts'
 import { applySlash, matchSlash, slashQuery } from '../core/slash.ts'
+import { applyChange, diffTodos, isEmptyChange, type ListChange } from '../core/listChange.ts'
 import { isHue } from '../core/palette.ts'
 import { isProjectColor, withProjectColors } from '../core/projectColors.ts'
 import { parseRefState, REFS_KEY, withRefs, type RefState } from '../core/refs.ts'
@@ -288,17 +289,68 @@ function save(key: string, value: unknown): void {
 /** Where the address series stand, as last read from storage or given here. */
 let refState: RefState = { prefixes: {}, next: {} }
 
-/** Stores the list, with an address on each new to-do; the series are stored first, so a number
- *  is skipped rather than given twice should the list fail to store. */
+/**
+ * Shows the list as changed at once, with an address on each new to-do, and has the change
+ * stored: only what changed, applied by the worker to the list as it stands, so a report or an
+ * inbox to-do the worker stored meanwhile is kept (see core/listChange.ts). The address series
+ * are stored first, so a number is skipped rather than given twice should the list fail to store.
+ */
 function setTodos(todos: Todo[]): void {
   const given = withRefs(todos, refState)
   if (given.changed) {
     refState = given.state
     save(REFS_KEY, refState)
   }
+  const before = state.todos
   state.todos = given.todos
-  save(TODOS_KEY, state.todos)
   colorProjects()
+  const change = diffTodos(before, state.todos)
+  if (!isEmptyChange(change, before)) {
+    void storeChange(change)
+  }
+}
+
+/** Changes sent to be stored and not yet answered. While there are any, the stored list lags
+ *  behind the one shown, so it is read again only once they are all in. */
+let pendingChanges = 0
+let storedMeanwhile = false
+
+async function storeChange(change: ListChange): Promise<void> {
+  pendingChanges++
+  try {
+    const outcome = await orca.plugin.request('todos.change', change)
+    if (!outcome.ok) {
+      throw new Error(outcome.error)
+    }
+  } catch {
+    // No worker took it (one that failed to start, or an Orca without it): applied here, to the
+    // list as storage holds it now.
+    try {
+      await orca.storage.set(TODOS_KEY, applyChange(parseTodos(await orca.storage.get(TODOS_KEY)), change) as never)
+    } catch (error) {
+      showToast('danger', `Could not save: ${report(error)}`)
+    }
+  } finally {
+    pendingChanges--
+    if (pendingChanges === 0 && storedMeanwhile) {
+      storedMeanwhile = false
+      void readTodos()
+    }
+  }
+}
+
+/** Takes the stored list as the one shown, when it differs: another panel or the worker changed it. */
+async function readTodos(): Promise<void> {
+  const next = parseTodos(await orca.storage.get(TODOS_KEY))
+  if (pendingChanges > 0) {
+    storedMeanwhile = true
+    return
+  }
+  if (JSON.stringify(next) !== JSON.stringify(state.todos)) {
+    state.todos = next
+    colorProjects()
+    render()
+  }
 }
 
 /** Gives a color to each project that just got its first to-do, here or from the worker. */
@@ -1498,14 +1550,12 @@ async function start(): Promise<void> {
     if (key !== TODOS_KEY) {
       return
     }
-    void orca.storage.get(TODOS_KEY).then((stored) => {
-      const next = parseTodos(stored)
-      if (JSON.stringify(next) !== JSON.stringify(state.todos)) {
-        state.todos = next
-        colorProjects()
-        render()
-      }
-    })
+    // Read once the panel's own changes are all stored: until then it would show an older list.
+    if (pendingChanges > 0) {
+      storedMeanwhile = true
+      return
+    }
+    void readTodos()
   })
 
   // The quick-add shortcut: the worker says so to an open panel, and keeps it for one that is opening.
