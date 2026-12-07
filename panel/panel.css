@@ -270,10 +270,55 @@ button:disabled {
   background: var(--orca-background);
 }
 
-.lists-popover {
+.popover.lists-popover {
   left: 0;
   right: auto;
-  min-width: 230px;
+  min-width: 250px;
+}
+
+/* A list in the menu, with its rename and delete beside it when pointed at or focused. */
+.list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.list-row > .menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.list-row-actions {
+  position: absolute;
+  right: 4px;
+  display: none;
+  gap: 0;
+  padding-left: 6px;
+  border-radius: 6px;
+  background: var(--orca-popover);
+}
+
+.list-row:hover .list-row-actions,
+.list-row:focus-within .list-row-actions {
+  display: flex;
+}
+
+.list-row-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.list-row-actions [data-act='list-delete']:hover {
+  color: var(--urgent);
+}
+
+/* Export and import, opened under their row. */
+.menu-sub-items .menu-item {
+  padding-left: 22px;
+}
+
+.caret.open {
+  transform: rotate(180deg);
 }
 
 .menu-confirm {

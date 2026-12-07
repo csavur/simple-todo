@@ -278,8 +278,10 @@ export interface UiState {
   /** The task form's picker that is open: its field, in the new-task form or the editor. */
   picker: { field: 'project' | 'priority'; scope: 'add' | 'edit' } | null
   confirmClear: boolean
-  /** Whether the list menu is asking before deleting the list. */
-  confirmList: boolean
+  /** The list the list menu is asking about before deleting it. */
+  confirmList: string | null
+  /** Whether the list menu shows its export and import items. */
+  listsMore: boolean
   /** Long to-dos shown in full. */
   expanded: string[]
   toast: Toast | null
@@ -301,7 +303,8 @@ export function initialState(): UiState {
     popover: null,
     picker: null,
     confirmClear: false,
-    confirmList: false,
+    confirmList: null,
+    listsMore: false,
     expanded: [],
     toast: null
   }
