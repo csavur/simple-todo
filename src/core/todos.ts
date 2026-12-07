@@ -1,4 +1,5 @@
 // Pure functions over the task list, shared by the panel and the worker.
+import { isHue } from './palette.ts'
 import {
   AGENT_OUTCOMES,
   AGENT_STATES,
@@ -12,6 +13,73 @@ import {
   type Priority,
   type Todo
 } from './types.ts'
+
+const AGENT_STATE_LABELS: Record<AgentState, string> = {
+  working: 'working',
+  blocked: 'needs you',
+  waiting: 'waiting',
+  done: 'finished',
+  gone: 'closed'
+}
+
+/** What a card says about an agent, and the tone it says it in. */
+export interface AgentStatus {
+  label: string
+  /** An agent state, or `review`, `failed` or `stopped`. */
+  tone: string
+}
+
+/**
+ * What the card says about the agent a to-do was sent to, and the tone to say it in. The agent's
+ * own report comes first. An agent that stopped without one is not taken at its word: the to-do
+ * is left for the person to review. Null while there is nothing to say yet.
+ */
+export function agentStatus(todo: Todo): AgentStatus | null {
+  const agent = todo.agent
+  if (!agent) {
+    return null
+  }
+  // Stuck holds until the agent is at work again, after the person has answered it.
+  if (agent.report?.kind === 'stuck' && agent.state !== 'working') {
+    return { label: 'stuck', tone: 'blocked' }
+  }
+  if (agent.report?.kind === 'done') {
+    return { label: 'reported done', tone: 'done' }
+  }
+  if (!agent.state) {
+    return null
+  }
+  if (agent.state === 'done') {
+    // Idle when it got the to-do reads as done: only an agent seen at work has stopped since.
+    if (!agent.started) {
+      return null
+    }
+    if (todo.done) {
+      return { label: 'finished', tone: 'done' }
+    }
+    // How the run ended, when Orca said: a failed or cut-short run is not one to review as done.
+    if (agent.outcome === 'failure') {
+      return { label: 'failed', tone: 'failed' }
+    }
+    if (agent.outcome === 'cancellation' || agent.outcome === 'interruption') {
+      return { label: 'stopped', tone: 'stopped' }
+    }
+    return { label: 'review', tone: 'review' }
+  }
+  return { label: AGENT_STATE_LABELS[agent.state], tone: agent.state }
+}
+
+/** The tones of an agent that waits on the person: it asks, it is stuck, it failed, or it stopped without a word. */
+const NEEDS_YOU_TONES = ['blocked', 'failed', 'review']
+
+/** Whether an open to-do waits on the person because of its agent. */
+export function needsYou(todo: Todo): boolean {
+  if (todo.done || todo.archivedAt !== undefined) {
+    return false
+  }
+  const status = agentStatus(todo)
+  return status !== null && NEEDS_YOU_TONES.includes(status.tone)
+}
 
 const MAX_TITLE_LENGTH = 60
 
@@ -120,7 +188,8 @@ export function parseTodos(stored: unknown): Todo[] {
       ...(typeof raw.archivedAt === 'number' ? { archivedAt: raw.archivedAt } : {}),
       ...(typeof raw.list === 'string' && raw.list && raw.list !== DEFAULT_LIST ? { list: raw.list } : {}),
       ...(agent ? { agent } : {}),
-      ...(raw.origin === 'agent' ? { origin: 'agent' as const } : {})
+      ...(raw.origin === 'agent' ? { origin: 'agent' as const } : {}),
+      ...(isHue(raw.color) ? { color: raw.color } : {})
     })
   }
   return todos
@@ -255,7 +324,7 @@ export function titleOf(todo: Todo): string {
 export interface StatusBarState {
   visible: boolean
   text: string
-  tone: 'neutral' | 'danger'
+  tone: 'neutral' | 'warning' | 'danger'
   tooltip: string
 }
 
@@ -264,10 +333,14 @@ export function statusBarOf(todos: readonly Todo[], today?: string): StatusBarSt
   const open = todos.filter((todo) => !todo.done && todo.archivedAt === undefined)
   const urgent = open.filter((todo) => priorityOf(todo) === 'urgent').length
   const overdue = today ? open.filter((todo) => todo.due && todo.due < today).length : 0
+  const waiting = open.filter(needsYou)
   if (open.length === 0) {
     return { visible: false, text: '', tone: 'neutral', tooltip: 'No open to-dos' }
   }
   const parts = [`${open.length} ${open.length === 1 ? 'to-do' : 'to-dos'}`]
+  if (waiting.length > 0) {
+    parts.push(`${waiting.length} ${waiting.length === 1 ? 'needs' : 'need'} you`)
+  }
   if (urgent > 0) {
     parts.push(`${urgent} urgent`)
   }
@@ -277,8 +350,9 @@ export function statusBarOf(todos: readonly Todo[], today?: string): StatusBarSt
   return {
     visible: true,
     text: parts.join(', '),
-    tone: urgent > 0 || overdue > 0 ? 'danger' : 'neutral',
-    tooltip: `Next: ${titleOf(sortByPriority(open)[0])}`
+    tone: urgent > 0 || overdue > 0 ? 'danger' : waiting.length > 0 ? 'warning' : 'neutral',
+    // An agent waiting on the person comes before anything else.
+    tooltip: waiting.length > 0 ? `Needs you: ${titleOf(sortByPriority(waiting)[0])}` : `Next: ${titleOf(sortByPriority(open)[0])}`
   }
 }
 

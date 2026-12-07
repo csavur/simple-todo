@@ -4,6 +4,8 @@
 import { completeTaskBox, continueList } from '../core/markdown.ts'
 import { toggleTaskBox } from '../core/markdownHtml.ts'
 import { applySlash, matchSlash, slashQuery } from '../core/slash.ts'
+import { isHue } from '../core/palette.ts'
+import { isProjectColor, withProjectColors } from '../core/projectColors.ts'
 import { parseRefState, REFS_KEY, withRefs, type RefState } from '../core/refs.ts'
 import { dayOf, parseTodos } from '../core/todos.ts'
 import { exportJson, exportMarkdown, importFile, inboxInstructions } from '../core/transfer.ts'
@@ -47,7 +49,7 @@ import {
   type UiState,
   type View
 } from './state.ts'
-import { composer, header, list, PROJECT_PREFIX, slashMenu, summary, toast } from './view.ts'
+import { composer, header, list, NO_PROJECT_CHOICE, PROJECT_PREFIX, slashMenu, summary, toast } from './view.ts'
 
 const PREFS_KEY = 'prefs'
 const DRAFT_KEY = 'draft'
@@ -296,6 +298,15 @@ function setTodos(todos: Todo[]): void {
   }
   state.todos = given.todos
   save(TODOS_KEY, state.todos)
+  colorProjects()
+}
+
+/** Gives a color to each project that just got its first to-do, here or from the worker. */
+function colorProjects(): void {
+  const colors = withProjectColors(state.prefs.projectColors, state.todos)
+  if (colors !== state.prefs.projectColors) {
+    setPrefs({ projectColors: colors })
+  }
 }
 
 function setPrefs(patch: Partial<Prefs>): void {
@@ -334,6 +345,65 @@ function formIn(scope: string): TaskForm | null {
     return state.draft
   }
   return state.row?.kind === 'edit' ? state.row.form : null
+}
+
+// --- the task form's pickers ---------------------------------------------------------------
+
+/** Where a form of `scope` is drawn. */
+function formRegion(scope: string): Region[] {
+  return scope === 'add' ? ['composer'] : ['list']
+}
+
+/** The open picker's choices, or its button when `button` is set. */
+function pickerElements(scope: string, field: string, button = false): HTMLElement[] {
+  const selector = button
+    ? `[data-act="picker-toggle"][data-value="${field}"][data-scope="${scope}"]`
+    : `[data-act="pick-${field}"][data-scope="${scope}"]`
+  return [...document.querySelectorAll<HTMLElement>(selector)]
+}
+
+/** Opens or closes a picker of the task form; an opened one puts the focus on its current choice. */
+function togglePicker(field: 'project' | 'priority', scope: 'add' | 'edit'): void {
+  const open = state.picker?.field === field && state.picker.scope === scope
+  state.picker = open ? null : { field, scope }
+  state.popover = null
+  render(scope === 'add' ? ['header', 'composer'] : ['header', 'list'])
+  if (!open) {
+    const choices = pickerElements(scope, field)
+    ;(choices.find((choice) => choice.getAttribute('aria-selected') === 'true') ?? choices[0])?.focus()
+  }
+}
+
+/** Closes the open picker, giving the focus back to its button when `refocus` is set. */
+function closePicker(refocus: boolean): void {
+  const open = state.picker
+  if (!open) {
+    return
+  }
+  state.picker = null
+  // Only the list goes: redrawing the form would lose a click meant for its text box.
+  document.querySelectorAll('.picker-popover').forEach((list) => list.remove())
+  const button = pickerElements(open.scope, open.field, true)[0]
+  button?.setAttribute('aria-expanded', 'false')
+  if (refocus) {
+    button?.focus()
+  }
+}
+
+/** A project picked in the form: none, one of the listed names, or a new name to type. */
+function pickProject(scope: string, value: string): void {
+  state.picker = null
+  if (value === 'other') {
+    changeForm(scope, { custom: true })
+    render(formRegion(scope))
+    return focusField('customProject', scope)
+  }
+  changeForm(scope, {
+    custom: false,
+    project: value !== NO_PROJECT_CHOICE && value.startsWith(PROJECT_PREFIX) ? value.slice(PROJECT_PREFIX.length) : NO_PROJECT
+  })
+  render(formRegion(scope))
+  pickerElements(scope, 'project', true)[0]?.focus()
 }
 
 function changeForm(scope: string, patch: Partial<TaskForm>): void {
@@ -1015,6 +1085,49 @@ function onAct(act: string, target: HTMLElement): void {
         jump(todo)
       }
       return
+    case 'picker-toggle':
+      if ((value === 'project' || value === 'priority') && (scope === 'add' || scope === 'edit')) {
+        togglePicker(value, scope)
+      }
+      return
+    case 'pick-project':
+      return pickProject(scope, value)
+    case 'pick-priority':
+      if ((PRIORITIES as readonly string[]).includes(value)) {
+        state.picker = null
+        changeForm(scope, { priority: value as Priority })
+        render(formRegion(scope))
+        pickerElements(scope, 'priority', true)[0]?.focus()
+      }
+      return
+    case 'card-color-pick':
+      if (todo) {
+        state.row = { kind: 'card-color', id: todo.id }
+        render(['list'])
+      }
+      return
+    case 'card-color':
+      if (todo) {
+        const { color: _color, ...plain } = todo
+        setTodos(state.todos.map((each) => (each.id === todo.id ? (isHue(value) ? { ...plain, color: value } : plain) : each)))
+        state.row = null
+        render(['list'])
+      }
+      return
+    case 'color-pick':
+      if (todo) {
+        state.row = { kind: 'color', id: todo.id }
+        render(['list'])
+      }
+      return
+    case 'project-color':
+      // Every card of the project, and the filter menu, take the new color.
+      if (todo?.project && isProjectColor(value)) {
+        setPrefs({ projectColors: { ...state.prefs.projectColors, [todo.project.toLowerCase()]: value } })
+        state.row = null
+        render()
+      }
+      return
     case 'agent-open':
       if (todo) {
         void openAgent(todo)
@@ -1083,7 +1196,11 @@ function onAct(act: string, target: HTMLElement): void {
 document.addEventListener('click', (event) => {
   const target = event.target as HTMLElement
   const control = target.closest<HTMLElement>('[data-act]')
-  // A click anywhere else closes what floats: the filter, the sort list, a row's menu or agents.
+  // A click anywhere else closes what floats: the filter, the sort list, a row's menu or agents,
+  // a picker of the task form.
+  if (state.picker && !target.closest('.popover') && !control?.matches('[data-act="picker-toggle"]')) {
+    closePicker(false)
+  }
   if (!target.closest('.popover') && !control?.matches('[data-act$="-toggle"], [data-act="menu"], [data-act="send"]')) {
     const hadMenu = state.row?.kind === 'menu' || state.row?.kind === 'send'
     if (state.popover !== null || hadMenu) {
@@ -1165,20 +1282,6 @@ function onInput(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
       // Only how the empty date box is drawn depends on it.
       field.classList.toggle('unset', !field.value)
       return
-    case 'project':
-      if (field.value === 'other') {
-        changeForm(scope, { custom: true })
-        render(scope === 'add' ? ['composer'] : ['list'])
-        return focusField('customProject', scope)
-      }
-      changeForm(scope, {
-        custom: false,
-        project: field.value.startsWith(PROJECT_PREFIX) ? field.value.slice(PROJECT_PREFIX.length) : NO_PROJECT
-      })
-      return render(scope === 'add' ? ['composer'] : ['list'])
-    case 'priority':
-      changeForm(scope, { priority: field.value as Priority })
-      return render(scope === 'add' ? ['composer'] : ['list'])
     case 'send-agent':
       return setPrefs({ agentKind: field.value })
     case 'send-workspace':
@@ -1242,6 +1345,18 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && target.id === 'search') {
     return setSearching(false)
   }
+  // In an open picker of the task form, the arrow keys move between its choices.
+  if (state.picker && target.matches('[role="option"]') && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault()
+    const choices = pickerElements(state.picker.scope, state.picker.field)
+    const index = choices.indexOf(target)
+    choices[(index + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length]?.focus()
+    return
+  }
+  if (event.key === 'Escape' && state.picker) {
+    event.preventDefault()
+    return closePicker(true)
+  }
   if (event.key === 'Escape') {
     if (state.popover !== null || state.row?.kind === 'menu' || state.row?.kind === 'send') {
       state.popover = null
@@ -1292,6 +1407,68 @@ document.addEventListener('keydown', (event) => {
   }
 })
 
+// --- tooltips ------------------------------------------------------------------------------
+
+// The panel's own tooltip, for controls with a `data-tip`: it shows sooner than the browser's
+// and is kept inside the panel. It only repeats what the control's label already says, for
+// pointers; keyboard focus shows it too.
+const tip = document.createElement('div')
+tip.className = 'tip'
+tip.setAttribute('role', 'tooltip')
+tip.hidden = true
+document.body.append(tip)
+let tipTimer: ReturnType<typeof setTimeout> | undefined
+let tipFor: HTMLElement | null = null
+
+const TIP_DELAY_MS = 350
+const TIP_MARGIN = 8
+
+function showTip(target: HTMLElement): void {
+  tipFor = target
+  tip.textContent = target.dataset.tip ?? ''
+  tip.hidden = false
+  // Above the control when there is room, else below; never past the panel's edges.
+  const box = target.getBoundingClientRect()
+  const width = tip.offsetWidth
+  const height = tip.offsetHeight
+  const above = box.top - height - 6
+  const top = above >= TIP_MARGIN ? above : box.bottom + 6
+  const left = Math.min(Math.max(box.left + box.width / 2 - width / 2, TIP_MARGIN), window.innerWidth - width - TIP_MARGIN)
+  tip.style.top = `${Math.round(top)}px`
+  tip.style.left = `${Math.round(Math.max(left, TIP_MARGIN))}px`
+}
+
+function hideTip(): void {
+  clearTimeout(tipTimer)
+  tipFor = null
+  tip.hidden = true
+}
+
+document.addEventListener('mouseover', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-tip]')
+  if (target === tipFor) {
+    return
+  }
+  hideTip()
+  if (target) {
+    tipFor = target
+    tipTimer = setTimeout(() => {
+      if (tipFor === target && target.isConnected) {
+        showTip(target)
+      }
+    }, TIP_DELAY_MS)
+  }
+})
+document.addEventListener('focusin', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-tip]')
+  if (target?.matches(':focus-visible')) {
+    showTip(target)
+  }
+})
+document.addEventListener('focusout', hideTip)
+document.addEventListener('mousedown', hideTip)
+document.addEventListener('scroll', hideTip, true)
+
 // --- start ---------------------------------------------------------------------------------
 
 async function start(): Promise<void> {
@@ -1305,6 +1482,7 @@ async function start(): Promise<void> {
   refState = parseRefState(refs)
   state.todos = parseTodos(todos)
   state.prefs = parsePrefs(prefs)
+  colorProjects()
   state.draft = parseDraft(draft)
   render()
 
@@ -1324,6 +1502,7 @@ async function start(): Promise<void> {
       const next = parseTodos(stored)
       if (JSON.stringify(next) !== JSON.stringify(state.todos)) {
         state.todos = next
+        colorProjects()
         render()
       }
     })

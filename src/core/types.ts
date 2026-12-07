@@ -1,4 +1,5 @@
 // The data model, shared by the panel and the worker.
+import type { Hue } from './palette.ts'
 
 /** Most pressing first. `none` is a task without a flag. */
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const
@@ -73,6 +74,8 @@ export interface Todo {
   agent?: AgentLink
   /** Set on a task an agent added through the inbox file. */
   origin?: 'agent'
+  /** The card's tint, picked by the person; absent is the panel's own card color. */
+  color?: Hue
 }
 
 /** The id of the list every installation starts with. */

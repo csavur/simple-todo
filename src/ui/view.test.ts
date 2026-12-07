@@ -6,7 +6,8 @@ import { DEFAULT_PREFS, EMPTY_FORM, formOf, initialState, NEW_AGENT, startSend, 
 import { matchSlash } from '../core/slash.ts'
 import { dayOf } from '../core/todos.ts'
 import { addDays } from '../core/transfer.ts'
-import { agentStatus, ageOf, composer, filterPopover, header, isLong, list, listsPopover, slashMenu, summary, toast } from './view.ts'
+import { agentStatus } from '../core/todos.ts'
+import { ageOf, composer, filterPopover, header, isLong, list, listsPopover, slashMenu, summary, toast } from './view.ts'
 
 const NOW = 10 * 24 * 60 * 60_000
 const minutes = (n: number) => NOW - n * 60_000
@@ -154,8 +155,23 @@ test('the composer shows only when adding, with the draft in it', () => {
   const html = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'a <b>', project: 'web', priority: 'high' } }))
   assert.ok(html.includes('>a &lt;b&gt;</textarea>'))
   assert.ok(html.includes('placeholder="Title, e.g. Fix the login redirect&#10;Details or a checklist. Type / for formatting."'))
-  assert.ok(html.includes('<option value="p:web" selected>web</option>'))
-  assert.ok(html.includes('<option value="high" selected>High</option>'))
+  // Closed pickers show the choice, with its color.
+  assert.ok(html.includes('data-act="picker-toggle" data-value="project" data-scope="add" aria-haspopup="listbox" aria-expanded="false" aria-label="Project: web"'))
+  assert.ok(html.includes('aria-label="Priority: High"><span class="dot priority-high lead" aria-hidden="true"></span><span class="grow truncate">High</span>'))
+  assert.ok(!html.includes('role="listbox"'))
+  // Open, a picker lists its choices, each with its dot, the current one ticked.
+  const prefs = { ...DEFAULT_PREFS, projectColors: { web: 'green' as const } }
+  const draft = { ...EMPTY_FORM, text: 'x', project: 'web', priority: 'high' as const }
+  const projectsOpen = composer(stateOf({ adding: true, prefs, draft, picker: { field: 'project', scope: 'add' } }))
+  assert.ok(projectsOpen.includes('class="popover picker-popover" role="listbox" aria-label="Project"'))
+  assert.ok(projectsOpen.includes('role="option" aria-selected="true" data-act="pick-project" data-scope="add" data-value="p:web"><span class="tick">'))
+  assert.ok(projectsOpen.includes('<span class="dot pc-green lead" aria-hidden="true"></span><span class="grow truncate">web</span>'))
+  assert.ok(projectsOpen.includes('data-value="none"') && projectsOpen.includes('data-value="other"'))
+  const prioritiesOpen = composer(stateOf({ adding: true, draft, picker: { field: 'priority', scope: 'add' } }))
+  assert.equal(count(prioritiesOpen, 'data-act="pick-priority"'), 5)
+  assert.ok(prioritiesOpen.includes('aria-selected="true" data-act="pick-priority" data-scope="add" data-value="high"'))
+  // A picker of the editor stays shut in the new-task form.
+  assert.ok(!composer(stateOf({ adding: true, draft, picker: { field: 'priority', scope: 'edit' } })).includes('role="listbox"'))
   assert.ok(html.includes('data-act="form-submit" data-scope="add" >Add</button>'))
   assert.ok(html.includes('data-input="tags" data-scope="add"'))
   assert.ok(html.includes('class="field date unset" type="date" data-input="due" data-scope="add"'))
@@ -167,12 +183,13 @@ test('the composer shows only when adding, with the draft in it', () => {
 
 test('a form offers a hand-typed project, keeps a vanished one, and previews', () => {
   const custom = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', custom: true, customProject: 'err"ands' } }))
-  assert.ok(custom.includes('<option value="other" selected>'))
+  assert.ok(custom.includes('aria-label="Project: Other name…"'))
   assert.ok(custom.includes('data-input="customProject" data-scope="add"'))
   assert.ok(custom.includes('value="err&quot;ands"'))
 
   const vanished = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', project: 'gone' } }))
-  assert.ok(vanished.includes('<option value="p:gone" selected>gone</option>'))
+  assert.ok(vanished.includes('aria-label="Project: gone"'))
+  assert.ok(composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: 'x', project: 'gone' }, picker: { field: 'project', scope: 'add' } })).includes('aria-selected="true" data-act="pick-project" data-scope="add" data-value="p:gone"'))
 
   const preview = composer(stateOf({ adding: true, draft: { ...EMPTY_FORM, text: '**b**', preview: true } }))
   assert.ok(preview.includes('<strong>b</strong>') && !preview.includes('<textarea'))
@@ -234,7 +251,7 @@ test('a row can be edited in place, asked about before deleting, and offer its w
   const editing = list(stateOf({ row: { kind: 'edit', id: 'c', form: formOf(seed[2]) } }), NOW, KINDS)
   assert.ok(editing.includes('<li class="row editing priority-urgent" data-id="c">'))
   assert.ok(editing.includes('data-input="text" data-scope="edit"'))
-  assert.ok(editing.includes('<option value="urgent" selected>Urgent</option>'))
+  assert.ok(editing.includes('aria-label="Priority: Urgent"'))
   assert.ok(editing.includes('>Save</button>'))
 
   const deleting = list(stateOf({ row: { kind: 'delete', id: 'a' } }), NOW, KINDS)
@@ -297,11 +314,64 @@ test('a card shows tags, the due day, progress on its task boxes, and where it w
   assert.ok(html.includes('class="meta-item due due-overdue"') && html.includes('2d overdue'))
   assert.ok(html.includes('title="1 of 3 done"') && html.includes('style="width:33%"') && html.includes('1/3'))
   // A click on the agent goes to it.
-  assert.ok(html.includes('class="meta-item agent agent-working" type="button" data-act="agent-open" data-id="x" title="Go to Fix &lt;it&gt;"'))
+  assert.ok(html.includes('class="meta-item agent agent-working" type="button" data-act="agent-open" data-id="x" data-tip="Go to Fix &lt;it&gt;"'))
   assert.ok(html.includes('<span class="agent-state">working</span>'))
   // An agent that was idle when it got the to-do is not reported as finished.
-  assert.ok(html.includes('class="meta-item agent" type="button" data-act="agent-open" data-id="y" title="Go to Idle"'))
+  assert.ok(html.includes('class="meta-item agent" type="button" data-act="agent-open" data-id="y" data-tip="Go to Idle"'))
   assert.ok(html.includes('from an agent'))
+})
+
+test('a project shows with its color, which the card menu changes', () => {
+  const prefs = { ...DEFAULT_PREFS, projectColors: { web: 'violet' as const } }
+  const html = list(stateOf({ prefs }), NOW, KINDS)
+  assert.ok(html.includes('<span class="meta-item project"><span class="dot pc-violet " aria-hidden="true"></span><span class="truncate">web</span></span>'))
+  // A project without a stored color yet is gray.
+  assert.ok(html.includes('<span class="dot pc-gray " aria-hidden="true"></span><span class="truncate">orca</span>'))
+  assert.ok(list(stateOf({ prefs, row: { kind: 'menu', id: 'c' } }), NOW, KINDS).includes('data-act="color-pick" data-id="c"'))
+  // No project, no color to pick.
+  assert.ok(!list(stateOf({ prefs, row: { kind: 'menu', id: 'd' } }), NOW, KINDS).includes('data-act="color-pick"'))
+  const picking = list(stateOf({ prefs, row: { kind: 'color', id: 'c' } }), NOW, KINDS)
+  assert.ok(picking.includes('Color for web'))
+  assert.ok(picking.includes('role="radio" aria-checked="true" data-act="project-color" data-id="c" data-value="violet"'))
+  assert.equal(count(picking, 'data-act="project-color"'), 8)
+})
+
+test('the header shows the list\'s progress, each part counted in words', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: NOW, started: true }
+  const todos: Todo[] = [
+    ...seed,
+    { id: 'w', text: 'Works', done: false, createdAt: NOW, agent: { ...link, state: 'working' } },
+    { id: 'n', text: 'Waits', done: false, createdAt: NOW, agent: { ...link, state: 'blocked' } }
+  ]
+  const html = header(stateOf({ todos }), NOW)
+  assert.ok(html.includes('role="img" aria-label="1 of 6 done, 17%: 1 done, 1 working, 1 needs you, 3 to do"'))
+  assert.ok(html.includes('class="progress-part part-done" style="flex-grow:1" data-tip="1 done"'))
+  assert.ok(html.includes('class="progress-part part-open" style="flex-grow:3" data-tip="3 to do"'))
+  assert.ok(html.includes('1 of 6 done · 17%'))
+  // A part with nothing in it is left out; an empty list has no bar.
+  assert.ok(!header(stateOf(), NOW).includes('part-working'))
+  assert.ok(!header(stateOf({ todos: [] }), NOW).includes('list-progress'))
+})
+
+test('a card takes the color picked from its menu', () => {
+  const todos: Todo[] = [{ id: 'k', text: 'Tinted', done: false, createdAt: NOW, color: 'aqua' }, { id: 'p', text: 'Plain', done: false, createdAt: NOW }]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.includes('<li class="row priority-none cc-aqua" data-id="k">'))
+  assert.ok(html.includes('<li class="row priority-none" data-id="p">'))
+  assert.ok(list(stateOf({ todos, row: { kind: 'menu', id: 'p' } }), NOW, KINDS).includes('data-act="card-color-pick" data-id="p"'))
+  const picking = list(stateOf({ todos, row: { kind: 'card-color', id: 'k' } }), NOW, KINDS)
+  assert.equal(count(picking, 'data-act="card-color"'), 8)
+  assert.ok(picking.includes('aria-checked="true" data-act="card-color" data-id="k" data-value="aqua"'))
+  assert.ok(picking.includes('aria-checked="false" data-act="card-color" data-id="k" data-value=""'))
+})
+
+test('to-dos whose agent waits on the person lead the list under a heading', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: NOW, started: true, state: 'blocked' as const }
+  const todos: Todo[] = [...seed, { id: 'w', text: 'Waits', done: false, createdAt: NOW, agent: link }]
+  const html = list(stateOf({ todos }), NOW, KINDS)
+  assert.ok(html.startsWith('<ul class="rows"><li class="group-label" role="presentation">Needs you<span class="count">1</span></li><li class="row'))
+  assert.ok(html.indexOf('data-id="w"') < html.indexOf('Everything else'))
+  assert.ok(!list(stateOf(), NOW, KINDS).includes('group-label'))
 })
 
 test('a card shows its address to copy, and chips for the issues, pull requests and pages it names', () => {
@@ -315,7 +385,7 @@ test('a card shows its address to copy, and chips for the issues, pull requests 
     }
   ]
   const html = list(stateOf({ todos }), NOW, KINDS)
-  assert.ok(html.includes('class="meta-item ref" type="button" data-act="copy-ref" data-value="WEB-12" title="Copy WEB-12">WEB-12</button>'))
+  assert.ok(html.includes('class="meta-item ref" type="button" data-act="copy-ref" data-value="WEB-12" data-tip="WEB-12 is this to-do&#39;s address: it never changes, so you and agents can name the to-do by it. Click to copy it." aria-label="Copy the address WEB-12">WEB-12</button>'))
   assert.ok(html.includes('data-href="https://github.com/acme/web/issues/42"'))
   assert.ok(html.includes('<span class="truncate">acme/web#42</span>'))
   assert.ok(html.includes('<span class="truncate">acme/web#7</span>'))

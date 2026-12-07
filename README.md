@@ -18,7 +18,7 @@ Orca lists the access the plugin asks for (see [Access](#access)) and installs i
 
 - **Markdown to-dos**: a multi-line editor with a preview. Type `/` for a menu of headings, lists, checklists, quotes, code and emphasis. Enter continues a list. Tick boxes in a to-do can be ticked right in the list, and the card shows how many are done.
 - **Priorities and due days**: Urgent, High, Medium, Low, and an optional due day shown as "Today", "Tomorrow" or "2d overdue". A desktop notification says when a to-do becomes due.
-- **Projects and tags**: tag a to-do with one of your Orca projects (paired Orca servers included) or any name you type, and with free tags such as `#bug`.
+- **Projects and tags**: tag a to-do with one of your Orca projects (paired Orca servers included) or any name you type, and with free tags such as `#bug`. Each project gets a color of its own, shown as a dot beside its name; "Project color…" in a card's menu changes it. "Card color…" tints a single card, from the same palette, made to read in Orca's light and dark themes.
 - **Lists**: several named lists; the list's name at the top opens the menu to switch, add, rename and delete them.
 - **Find and order**: a status dropdown (open, done, all, archived), a search box, a filter menu for projects, priorities, tags and due days, and sorting by priority, due day or age. Drag a to-do by its handle to keep your own order.
 - **Send to an agent**: the agent button on a card pops up the agents running in its project (or anywhere, for a to-do without one), or starts a new agent with it, on this machine or a paired server. The card then shows what that agent is doing, as it happens, and the agent reports back when it is done or stuck (see [Reports from agents](#reports-from-agents)). Click the agent on the card to go to its terminal; if that has closed, its session is resumed. "Copy for agent" in a card's menu copies the same hand-off for an agent anywhere else.
@@ -26,6 +26,7 @@ Orca lists the access the plugin asks for (see [Access](#access)) and installs i
 - **Links**: web addresses and GitHub's `owner/repo#123` in a to-do become links, and the card shows a chip for each issue, pull request and page it names.
 - **From an agent**: ask a coding agent to add a to-do and it lands in the list. The plugin installs the skill that tells agents how (see [Agents](#agents)).
 - **Housekeeping**: undo after deleting, clearing, archiving and importing; done to-dos are archived after a number of days; export a list as Markdown or everything as a JSON backup, and import either.
+- **Progress**: a thin bar under the list's name shows its to-dos as done, being worked on by an agent, waiting on you, and still to do, with each count spelled out beside it.
 - **Quick add and status bar**: Cmd+Alt+/ opens the form for a new to-do. The status bar shows how many are open, flagged when any is urgent or overdue.
 
 Tasks are stored on this machine only, in the plugin's own storage.
@@ -77,6 +78,8 @@ stuck WEB-12 Needs the staging API key
 - **Done**: the to-do is ticked, and the card shows what the agent did. Turn off "Tick a to-do when its agent reports it done" in the plugin's settings to tick it yourself instead.
 - **Stuck**: the card shows "stuck" with what the agent needs, and a desktop notification says so.
 - **No report**: an agent that worked and stopped without reporting is shown as "review", or as "failed" or "stopped" when Orca says its run failed or was cut short. Nothing is ticked: check its work and tick the to-do.
+
+To-dos whose agent is stuck, failed, waits for review or asks you something lead the list under "Needs you", and the status bar counts them.
 
 Agents on a paired Orca server cannot reach this machine's inbox, so they get no such request; their to-dos show "review" when they stop.
 
