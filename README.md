@@ -173,6 +173,10 @@ it can have popovers and menus that Orca's component kit lacks. Its markup is bu
 functions (`src/ui/view.ts`) from a plain state object (`src/ui/state.ts`), which is what the tests
 check; `src/ui/main.ts` is the only part that touches the DOM and Orca.
 
+## Thanks
+
+[@incompletebiped](https://github.com/incompletebiped) contributed the Obsidian vault sync, All lists, the default project per list, and the fixes that make Simple Todo work on Windows (#4, #5, #6).
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The bundled font, `panel/fonts/Geist-Variable.woff2`, is Geist by Vercel under the SIL Open Font License 1.1, see [panel/fonts/OFL.txt](panel/fonts/OFL.txt).
