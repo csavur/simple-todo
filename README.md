@@ -1,8 +1,8 @@
 # Simple Todo
 
-A to-do list in [Orca](https://www.onorca.dev)'s right sidebar: Markdown to-dos with priorities, due days, tags and lists, that you can hand to an agent and follow.
+A to-do list in [Orca](https://www.onorca.dev)'s right sidebar: Markdown to-dos with priorities, due days, tags, colors and lists. Hand one to an agent, and it reports back when it is done.
 
-![The Simple Todo panel](assets/cover.png)
+![Simple Todo: a to-do sent to an agent, and agents reporting back](assets/cover.png)
 
 ## Install
 
@@ -30,6 +30,23 @@ Orca lists the access the plugin asks for (see [Access](#access)) and installs i
 - **Quick add and status bar**: Cmd+Alt+/ opens the form for a new to-do. The status bar shows how many are open, flagged when any is urgent or overdue.
 
 Tasks are stored on this machine only, in the plugin's own storage.
+
+## A look
+
+Send a to-do to an agent from its card, and it reports back: the to-do is ticked with what the agent did, or shows what it needs.
+
+<table>
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/send-dark.png"><img src="assets/screenshots/send-light.png" alt="The agent button of a to-do open: the agents running in its project, and a new agent to start" width="300"></picture><br><sub>Send a to-do to an agent</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/reports-dark.png"><img src="assets/screenshots/reports-light.png" alt="To-dos ticked by their agents with what each did, and one whose agent is stuck, with what it needs" width="300"></picture><br><sub>Agents report back</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/overview-dark.png"><img src="assets/screenshots/overview-light.png" alt="To-dos whose agent needs you first, a progress bar, project colors and addresses" width="300"></picture><br><sub>Needs you first, progress at a glance</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/add-dark.png"><img src="assets/screenshots/add-light.png" alt="The new to-do form with its project picker open, each project in its color" width="300"></picture><br><sub>Projects and priorities in color</sub><br><br><picture><source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/colors-dark.png"><img src="assets/screenshots/colors-light.png" alt="A card color picker open over cards tinted violet, aqua and yellow" width="300"></picture><br><sub>Color a card</sub></td>
+  </tr>
+</table>
+
+The pictures follow your light or dark setting.
 
 ## Agents
 
@@ -115,6 +132,15 @@ Keep generated files out of this folder: Orca checks the folder's contents befor
 worker, and a `.orca/` folder (typings, screenshots) left here fails that check. Remove it after a
 reload, and save screenshots elsewhere with `orca plugin shot <key> --out <file>`.
 
+The cover and the pictures in `assets/screenshots` are made by a script, from the panel's own
+markup and stylesheet, in made-up scenes, under the colors Orca gives a panel in each theme:
+
+```sh
+node .github/art/render.ts        # needs Google Chrome
+```
+
+The scenes are in `.github/art/scenes.ts` and the themes' colors in `.github/art/themes.ts`.
+
 The panel draws its own HTML (`panel/index.html`, `panel/panel.css`) on Orca's theme variables, so
 it can have popovers and menus that Orca's component kit lacks. Its markup is built by pure
 functions (`src/ui/view.ts`) from a plain state object (`src/ui/state.ts`), which is what the tests
@@ -127,7 +153,8 @@ MIT, see [LICENSE](LICENSE). The bundled font, `panel/fonts/Geist-Variable.woff2
 ## Layout
 
 ```
-assets/            the plugin's icon and cover image
+.github/art/       the script that makes the cover and the screenshots
+assets/            the plugin's icon, cover image and screenshots
 panel/             the page, its stylesheet and font
 skills/            the skill that tells agents how to add a to-do
 src/
