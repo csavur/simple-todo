@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "simple-todo",
   "name": "Simple Todo",
-  "version": "0.1.0",
-  "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags and lists, tagged with your Orca projects, that you can hand to an agent and follow. Open to-dos show in the status bar.",
+  "version": "0.2.0",
+  "description": "A to-do list in the sidebar: Markdown to-dos with priorities, due days, tags, colors and lists, tagged with your Orca projects. Send one to an agent and it reports back when it is done.",
   "license": "MIT",
   "author": {
     "name": "Celal Savur",
@@ -14,8 +14,34 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "The Simple Todo panel in Orca: to-do cards with priorities, due days, tags and an agent at work on one of them."
+    "alt": "Simple Todo: a to-do sent to an agent from its card, and agents reporting back, their to-dos ticked with what they did."
   },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/showcase-agents-dark.png",
+      "alt": "A to-do sent to an agent from its card, then agents reporting back: to-dos ticked with what the agent did, one stuck on what it needs.",
+      "caption": "Send a to-do to an agent; it reports back",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/showcase-agents-light.png",
+      "alt": "A to-do sent to an agent from its card, then agents reporting back: to-dos ticked with what the agent did, one stuck on what it needs.",
+      "caption": "Send a to-do to an agent; it reports back",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshots/showcase-panel-dark.png",
+      "alt": "The panel with to-dos that need you first and a progress bar, the new to-do form with colored projects, and card colors.",
+      "caption": "Needs you, progress, projects and card colors",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/showcase-panel-light.png",
+      "alt": "The panel with to-dos that need you first and a progress bar, the new to-do form with colored projects, and card colors.",
+      "caption": "Needs you, progress, projects and card colors",
+      "theme": "light"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -47,6 +73,11 @@
         "key": "Mod+Alt+Slash"
       }
     ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "statusBarItems": [
       {
         "id": "open",
@@ -74,11 +105,11 @@
         "placeholder": "Work on this and report back when done:"
       },
       {
-        "key": "autoComplete",
-        "title": "Mark a to-do done when its agent finishes",
-        "description": "When the agent a to-do was sent to has worked and then finished, mark the to-do done.",
+        "key": "completeOnReport",
+        "title": "Tick a to-do when its agent reports it done",
+        "description": "A to-do sent to an agent on this machine asks the agent to report when it is done or stuck. With this on, a done report ticks the to-do; off, the card shows the report and you tick it. An agent that stops without reporting is shown for review either way.",
         "type": "boolean",
-        "default": false
+        "default": true
       },
       {
         "key": "agentSkill",

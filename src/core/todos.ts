@@ -1,13 +1,88 @@
 // Pure functions over the task list, shared by the panel and the worker.
+import { isHue } from './palette.ts'
 import {
+  AGENT_OUTCOMES,
   AGENT_STATES,
   DEFAULT_LIST,
   PRIORITIES,
+  REPORT_KINDS,
   type AgentLink,
+  type AgentOutcome,
+  type AgentReport,
   type AgentState,
   type Priority,
   type Todo
 } from './types.ts'
+
+const AGENT_STATE_LABELS: Record<AgentState, string> = {
+  working: 'working',
+  blocked: 'needs you',
+  waiting: 'needs you',
+  done: 'finished',
+  gone: 'closed'
+}
+
+/** What a card says about an agent, and the tone it says it in. */
+export interface AgentStatus {
+  label: string
+  /** An agent state, or `review`, `failed` or `stopped`. */
+  tone: string
+}
+
+/**
+ * What the card says about the agent a to-do was sent to, and the tone to say it in. The agent's
+ * own report comes first. An agent that stopped without one is not taken at its word: the to-do
+ * is left for the person to review. Null while there is nothing to say yet.
+ */
+export function agentStatus(todo: Todo): AgentStatus | null {
+  const agent = todo.agent
+  if (!agent) {
+    return null
+  }
+  // A ticked to-do is no longer followed, so its agent's last state may be long out of date: only
+  // what the agent itself said about it still holds.
+  if (todo.done) {
+    return agent.report?.kind === 'done' ? { label: 'reported done', tone: 'done' } : null
+  }
+  // Stuck holds until the agent is at work again, after the person has answered it.
+  if (agent.report?.kind === 'stuck' && agent.state !== 'working') {
+    return { label: 'stuck', tone: 'blocked' }
+  }
+  if (agent.report?.kind === 'done') {
+    return { label: 'reported done', tone: 'done' }
+  }
+  if (!agent.state) {
+    return null
+  }
+  if (agent.state === 'done') {
+    // Idle when it got the to-do reads as done: only an agent seen at work has stopped since.
+    if (!agent.started) {
+      return null
+    }
+    // How the run ended, when Orca said: a failed or cut-short run is not one to review as done.
+    if (agent.outcome === 'failure') {
+      return { label: 'failed', tone: 'failed' }
+    }
+    if (agent.outcome === 'cancellation' || agent.outcome === 'interruption') {
+      return { label: 'stopped', tone: 'stopped' }
+    }
+    return { label: 'review', tone: 'review' }
+  }
+  // Orca says `blocked` or `waiting`, as the agent puts it; either way it waits on the person.
+  return { label: AGENT_STATE_LABELS[agent.state], tone: agent.state === 'waiting' ? 'blocked' : agent.state }
+}
+
+/** The tones of an agent that waits on the person: it asks, it is stuck, it failed, or it stopped without a word. */
+const NEEDS_YOU_TONES = ['blocked', 'failed', 'review']
+
+/** Whether an open to-do waits on the person because of its agent. */
+export function needsYou(todo: Todo): boolean {
+  if (todo.done || todo.archivedAt !== undefined) {
+    return false
+  }
+  const status = agentStatus(todo)
+  return status !== null && NEEDS_YOU_TONES.includes(status.tone)
+}
 
 const MAX_TITLE_LENGTH = 60
 
@@ -28,12 +103,31 @@ function isPriority(value: unknown): value is Priority {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+/** A to-do's address, such as `WEB-12`. */
+export const REF = /^([A-Z0-9]{1,4})-([1-9]\d{0,8})$/
+
+function parseReport(value: unknown): AgentReport | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined
+  }
+  const { kind, text, at } = value as Record<string, unknown>
+  if (!(REPORT_KINDS as readonly string[]).includes(kind as string)) {
+    return undefined
+  }
+  return {
+    kind: kind as AgentReport['kind'],
+    text: typeof text === 'string' ? text : '',
+    at: typeof at === 'number' ? at : 0
+  }
+}
 
 function parseAgent(value: unknown): AgentLink | undefined {
   if (!value || typeof value !== 'object') {
     return undefined
   }
-  const { terminalId, environmentId, title, sentAt, state, started } = value as Record<string, unknown>
+  const { terminalId, environmentId, title, sentAt, state, started, report, workspaceId, agent, sessionId, outcome } =
+    value as Record<string, unknown>
+  const word = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
   if (typeof terminalId !== 'string' || !terminalId) {
     return undefined
   }
@@ -43,7 +137,12 @@ function parseAgent(value: unknown): AgentLink | undefined {
     title: typeof title === 'string' && title ? title : 'Agent',
     sentAt: typeof sentAt === 'number' ? sentAt : 0,
     ...((AGENT_STATES as readonly string[]).includes(state as string) ? { state: state as AgentState } : {}),
-    ...(started === true ? { started: true } : {})
+    ...(started === true ? { started: true } : {}),
+    ...(parseReport(report) ? { report: parseReport(report) } : {}),
+    ...(word(workspaceId) ? { workspaceId: word(workspaceId) } : {}),
+    ...(word(agent) ? { agent: word(agent) } : {}),
+    ...(word(sessionId) ? { sessionId: word(sessionId) } : {}),
+    ...((AGENT_OUTCOMES as readonly string[]).includes(outcome as string) ? { outcome: outcome as AgentOutcome } : {})
   }
 }
 
@@ -79,6 +178,7 @@ export function parseTodos(stored: unknown): Todo[] {
     const agent = parseAgent(raw.agent)
     todos.push({
       id: raw.id,
+      ...(typeof raw.ref === 'string' && REF.test(raw.ref) ? { ref: raw.ref } : {}),
       // An "@" mention feature, since removed, wrote `[@Title](agent:...)` into to-dos: read as `@Title`.
       text: raw.text.replace(/\[@([^\]\n]+)\]\(agent:[^)\s]*\)/g, '@$1'),
       done: raw.done === true,
@@ -91,7 +191,8 @@ export function parseTodos(stored: unknown): Todo[] {
       ...(typeof raw.archivedAt === 'number' ? { archivedAt: raw.archivedAt } : {}),
       ...(typeof raw.list === 'string' && raw.list && raw.list !== DEFAULT_LIST ? { list: raw.list } : {}),
       ...(agent ? { agent } : {}),
-      ...(raw.origin === 'agent' ? { origin: 'agent' as const } : {})
+      ...(raw.origin === 'agent' ? { origin: 'agent' as const } : {}),
+      ...(isHue(raw.color) ? { color: raw.color } : {})
     })
   }
   return todos
@@ -226,7 +327,7 @@ export function titleOf(todo: Todo): string {
 export interface StatusBarState {
   visible: boolean
   text: string
-  tone: 'neutral' | 'danger'
+  tone: 'neutral' | 'warning' | 'danger'
   tooltip: string
 }
 
@@ -235,10 +336,14 @@ export function statusBarOf(todos: readonly Todo[], today?: string): StatusBarSt
   const open = todos.filter((todo) => !todo.done && todo.archivedAt === undefined)
   const urgent = open.filter((todo) => priorityOf(todo) === 'urgent').length
   const overdue = today ? open.filter((todo) => todo.due && todo.due < today).length : 0
+  const waiting = open.filter(needsYou)
   if (open.length === 0) {
     return { visible: false, text: '', tone: 'neutral', tooltip: 'No open to-dos' }
   }
   const parts = [`${open.length} ${open.length === 1 ? 'to-do' : 'to-dos'}`]
+  if (waiting.length > 0) {
+    parts.push(`${waiting.length} ${waiting.length === 1 ? 'needs' : 'need'} you`)
+  }
   if (urgent > 0) {
     parts.push(`${urgent} urgent`)
   }
@@ -248,8 +353,9 @@ export function statusBarOf(todos: readonly Todo[], today?: string): StatusBarSt
   return {
     visible: true,
     text: parts.join(', '),
-    tone: urgent > 0 || overdue > 0 ? 'danger' : 'neutral',
-    tooltip: `Next: ${titleOf(sortByPriority(open)[0])}`
+    tone: urgent > 0 || overdue > 0 ? 'danger' : waiting.length > 0 ? 'warning' : 'neutral',
+    // An agent waiting on the person comes before anything else.
+    tooltip: waiting.length > 0 ? `Needs you: ${titleOf(sortByPriority(waiting)[0])}` : `Next: ${titleOf(sortByPriority(open)[0])}`
   }
 }
 

@@ -7,6 +7,7 @@ import {
   agentPlace,
   canSend,
   cleanTitle,
+  agentsFor,
   countsOf,
   currentList,
   DEFAULT_PREFS,
@@ -20,6 +21,8 @@ import {
   nudgeTodo,
   NEW_AGENT,
   NO_PROJECT,
+  progressOf,
+  sendProjects,
   parseDraft,
   parsePrefs,
   patchTodo,
@@ -148,6 +151,27 @@ test('counts open, done, urgent, overdue and archived to-dos', () => {
   assert.deepEqual(countsOf(more, TODAY), { open: 4, done: 1, urgent: 1, overdue: 1, archived: 1 })
 })
 
+test('counts a list\'s progress by what each to-do waits for', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: 1, started: true }
+  const todos: Todo[] = [
+    ...seed,
+    { id: 'w', text: 'Works', done: false, createdAt: 5, agent: { ...link, state: 'working' } },
+    { id: 'n', text: 'Waits', done: false, createdAt: 6, agent: { ...link, state: 'blocked' } },
+    { id: 'x', text: 'Put away', done: true, createdAt: 7, archivedAt: 8 }
+  ]
+  assert.deepEqual(progressOf(todos), { done: 1, working: 1, needsYou: 1, open: 3, total: 6 })
+  assert.deepEqual(progressOf([]), { done: 0, working: 0, needsYou: 0, open: 0, total: 0 })
+})
+
+test('lists the to-dos whose agent waits on the person first', () => {
+  const link = { terminalId: 't1', title: 'Fix', sentAt: 1, started: true, state: 'done' as const }
+  const todos = [...seed, { id: 'e', text: 'Waits', done: false, createdAt: 5, agent: link }]
+  assert.deepEqual(ids(visibleTodos(stateOf({ todos }), TODAY)), ['e', 'c', 'a', 'd'])
+  // Once it reports done, it takes its place among the rest again.
+  const reported = todos.map((todo) => (todo.id === 'e' ? { ...todo, agent: { ...link, report: { kind: 'done' as const, text: 'ok', at: 1 } } } : todo))
+  assert.deepEqual(ids(visibleTodos(stateOf({ todos: reported }), TODAY)), ['c', 'a', 'd', 'e'])
+})
+
 test('lists the tab, most pressing first, done tasks last', () => {
   assert.deepEqual(ids(visibleTodos(stateOf(), TODAY)), ['c', 'a', 'd'])
   assert.deepEqual(ids(visibleTodos(stateOf({ prefs: { ...DEFAULT_PREFS, view: 'done' } }), TODAY)), ['b'])
@@ -190,7 +214,7 @@ test('names workspaces and where agents run', () => {
   assert.equal(agentPlace([], agents[0]), 'claude')
 })
 
-test('sending starts in the task\'s project and prefers agents already there', () => {
+test('sending starts in the task\'s project and offers only the agents working there', () => {
   const start = startSend(projects, seed[2])
   assert.deepEqual(start, { agents: null, target: NEW_AGENT, workspace: '|web-main', busy: false })
   assert.equal(canSend(projects, start), false)
@@ -201,10 +225,16 @@ test('sending starts in the task\'s project and prefers agents already there', (
   assert.equal(canSend([], none), false)
 
   const some = withAgents(projects, start, agents, seed[2])
-  assert.deepEqual(some.agents?.map((agent) => agent.title), ['Fix login', 'Tune queries', 'Rotate keys'])
-  assert.equal(some.target, '|t2')
-  assert.equal(canSend(projects, some), true)
-  assert.equal(canSend(projects, { ...some, busy: true }), false)
+  assert.deepEqual(some.agents?.map((agent) => agent.title), ['Fix login'])
+  // A task with no project, or one typed by hand, can go to any agent.
+  assert.deepEqual(agentsFor(projects, agents, seed[3]).map((agent) => agent.title), ['Tune queries', 'Fix login', 'Rotate keys'])
+  assert.deepEqual(agentsFor(projects, agents, seed[0]).map((agent) => agent.title), ['Tune queries', 'Fix login', 'Rotate keys'])
+  assert.deepEqual(sendProjects(projects, seed[2]).map((project) => project.name), ['web'])
+  assert.equal(sendProjects(projects, seed[3]), projects)
+  // Nothing is picked for the person: the agent they click is where it goes.
+  assert.equal(some.target, NEW_AGENT)
+  assert.equal(canSend(projects, { ...some, target: '|t2' }), true)
+  assert.equal(canSend(projects, { ...some, target: '|t2', busy: true }), false)
   assert.equal(canSend(projects, { ...some, target: '|gone' }), false)
   // No Orca project for the task: the first workspace Orca lists.
   assert.equal(startSend(projects, seed[3]).workspace, '|api-main')
