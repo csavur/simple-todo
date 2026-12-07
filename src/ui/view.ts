@@ -32,6 +32,7 @@ import {
   DUE_FILTER_LABELS,
   DUE_FILTERS,
   filterProjects,
+  guessListProject,
   inView,
   isFiltered,
   listTodos,
@@ -53,6 +54,7 @@ import {
   type SendState,
   type Sort,
   type TaskForm,
+  type TodoList,
   type UiState,
   type View
 } from './state.ts'
@@ -217,6 +219,29 @@ export function filterPopover(state: UiState): string {
 /** The menu behind the list's name: the lists, and what can be done with this one. */
 export function listsPopover(state: UiState): string {
   const current = currentList(state.prefs)
+  const choices = projectChoices(state)
+  // A list's default project, as its button says it: the one set, or the one its name matches.
+  const projectNow = (list: TodoList) => {
+    const guess = guessListProject(list, choices)
+    return list.project === undefined ? (guess ? `${guess} (from the name)` : 'the last one used') : list.project || 'none: the last one used'
+  }
+  const picking = state.prefs.lists.find((list) => list.id === state.pickingListProject)
+  if (picking) {
+    const guess = guessListProject(picking, choices)
+    const radio = (value: string, label: string, on: boolean, sub = '') =>
+      `<button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${on}" data-act="list-project-pick" data-value="${e(value)}"><span class="tick">${on ? icon('check') : ''}</span><span class="grow ${sub ? 'menu-two' : 'truncate'}">${sub ? `<span>${e(label)}</span><span class="menu-sub truncate">${e(sub)}</span>` : e(label)}</span></button>`
+    // A default that no longer exists anywhere still shows, as itself.
+    const names = picking.project && !choices.includes(picking.project) ? [...choices, picking.project] : choices
+    return `<div class="popover lists-popover" role="menu" aria-label="Default project">
+      <div class="menu-head"><span class="menu-title">New to-dos in "${e(picking.title)}" start with</span></div>
+      ${radio(LIST_PROJECT_AUTO, 'Match the list name', picking.project === undefined, guess ?? 'No project matches; the last one used')}
+      ${radio(LIST_PROJECT_NONE, 'None', picking.project === NO_PROJECT, 'The last one used')}
+      <div class="menu-rule"></div>
+      ${names.map((name) => radio(PROJECT_PREFIX + name, name, picking.project === name)).join('')}
+      <div class="menu-rule"></div>
+      <button class="menu-item" type="button" role="menuitem" data-act="list-project-cancel">${icon('undo', 'lead')}<span class="grow">Back</span></button>
+    </div>`
+  }
   const openIn = (id: string) =>
     state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) === id && !todo.done && todo.archivedAt === undefined).length
   const all = (id: string) => state.todos.filter((todo) => (todo.list ?? DEFAULT_LIST) === id).length
@@ -242,6 +267,7 @@ export function listsPopover(state: UiState): string {
         <button class="menu-item check-item" type="button" role="menuitemradio" aria-checked="${shown(list.id)}" data-act="list-pick" data-value="${e(list.id)}"><span class="tick">${shown(list.id) ? icon('check') : ''}</span><span class="grow truncate">${title}</span><span class="count">${openIn(list.id)}</span></button>
         <span class="list-row-actions">
           ${iconButton('list-rename', 'edit', `Rename "${list.title}"`, `data-value="${e(list.id)}"`)}
+          ${iconButton('list-project-edit', 'folder', `Default project of "${list.title}": ${projectNow(list)}`, `data-value="${e(list.id)}"`)}
           ${list.id === DEFAULT_LIST ? '' : iconButton('list-delete', 'trash', `Delete "${list.title}"`, `data-value="${e(list.id)}"`)}
         </span>
       </div>`
@@ -407,6 +433,9 @@ function option(value: string, label: string, selected: boolean): string {
 const OTHER = 'other'
 export const NO_PROJECT_CHOICE = 'none'
 export const PROJECT_PREFIX = 'p:'
+/** Values of the list's default project menu, besides a prefixed project name. */
+export const LIST_PROJECT_AUTO = 'auto'
+export const LIST_PROJECT_NONE = 'none'
 
 /**
  * A field of the task form that opens a list of its choices, drawn by the panel (a native select

@@ -31,17 +31,20 @@ import {
   parseDraft,
   parsePrefs,
   patchTodo,
+  projectChoices,
   removeList,
   removeTodos,
   renameList,
   setArchived,
   setDone,
   setList,
+  setListProject,
   startSend,
   toggled,
   updateTodo,
   visibleTodos,
   withAgents,
+  withListProject,
   workspaceRef,
   type DueFilter,
   type Prefs,
@@ -50,7 +53,7 @@ import {
   type UiState,
   type View
 } from './state.ts'
-import { composer, header, list, NO_PROJECT_CHOICE, PROJECT_PREFIX, slashMenu, summary, toast } from './view.ts'
+import { composer, header, list, LIST_PROJECT_AUTO, NO_PROJECT_CHOICE, PROJECT_PREFIX, slashMenu, summary, toast } from './view.ts'
 
 const PREFS_KEY = 'prefs'
 const DRAFT_KEY = 'draft'
@@ -435,6 +438,7 @@ async function loadProjects(): Promise<void> {
   // A failure keeps the last known projects: tags still work without them.
   if (outcome.ok) {
     state.projects = outcome.projects
+    applyListProject()
     render(['composer', 'list'])
   }
 }
@@ -491,16 +495,27 @@ function closePicker(refocus: boolean): void {
   }
 }
 
+/** Starts a new to-do's form in the list's project, unless its project was chosen by hand. */
+function applyListProject(): void {
+  const next = withListProject(state.draft, currentList(state.prefs), projectChoices(state))
+  if (next !== state.draft) {
+    state.draft = next
+    saveDraftSoon()
+  }
+}
+
 /** A project picked in the form: none, one of the listed names, or a new name to type. */
 function pickProject(scope: string, value: string): void {
   state.picker = null
+  // Picked by hand: it stays when the list changes, until the to-do is added.
   if (value === 'other') {
-    changeForm(scope, { custom: true })
+    changeForm(scope, { custom: true, picked: true })
     render(formRegion(scope))
     return focusField('customProject', scope)
   }
   changeForm(scope, {
     custom: false,
+    picked: true,
     project: value !== NO_PROJECT_CHOICE && value.startsWith(PROJECT_PREFIX) ? value.slice(PROJECT_PREFIX.length) : NO_PROJECT
   })
   render(formRegion(scope))
@@ -527,9 +542,9 @@ function submitForm(scope: string): void {
   }
   if (scope === 'add') {
     setTodos(addTodo(state.todos, form, newId(), Date.now(), state.prefs.list))
-    // Keep the project, so the next to-do for the same project is one step shorter.
+    // The list's project if it has one, else the same project: the next to-do is one step shorter.
     const project = (form.custom ? form.customProject : form.project).trim()
-    state.draft = { ...EMPTY_FORM, project }
+    state.draft = withListProject({ ...EMPTY_FORM, project }, currentList(state.prefs), projectChoices(state))
     save(DRAFT_KEY, state.draft)
     state.adding = false
   } else if (form.id) {
@@ -823,15 +838,18 @@ function endRename(keep: boolean): void {
     const next = renameList(state.prefs, state.prefs.list, input.value)
     if (currentList(next).title !== currentList(state.prefs).title) {
       setPrefs(next)
+      // The project may be guessed from the name.
+      applyListProject()
     }
   }
-  render(['header'])
+  render(['header', 'composer'])
 }
 
 // --- lists, export and import --------------------------------------------------------------
 
 function pickList(id: string): void {
   setPrefs({ list: id })
+  applyListProject()
   state.allLists = false
   state.popover = null
   state.row = null
@@ -846,6 +864,27 @@ function showAllLists(): void {
   state.row = null
   state.confirmClear = false
   render()
+}
+
+/** Sets the project new to-dos in this list start with, from the default project menu. */
+/** Sets the project new to-dos in a list start with, from that list's default project choice. */
+function pickListProject(value: string): void {
+  const id = state.pickingListProject
+  state.pickingListProject = null
+  if (!id) {
+    return render(['header'])
+  }
+  const project =
+    value === LIST_PROJECT_AUTO ? null : value.startsWith(PROJECT_PREFIX) ? value.slice(PROJECT_PREFIX.length) : NO_PROJECT
+  setPrefs(setListProject(state.prefs, id, project))
+  // A choice made here is the person's latest word on the project, over one picked in the form.
+  if (id === state.prefs.list) {
+    state.draft = { ...state.draft, picked: false }
+    applyListProject()
+    saveDraftSoon()
+  }
+  // Back to the lists, in the menu that is still open.
+  render(['header', 'summary', 'composer'])
 }
 
 function newList(): void {
@@ -1042,6 +1081,7 @@ function onAct(act: string, target: HTMLElement): void {
       state.popover = state.popover === 'lists' ? null : 'lists'
       state.confirmList = null
       state.listsMore = false
+      state.pickingListProject = null
       state.editingVault = false
       return render(['header', 'summary'])
     case 'lists-more':
@@ -1055,6 +1095,14 @@ function onAct(act: string, target: HTMLElement): void {
       return showAllLists()
     case 'list-new':
       return newList()
+    case 'list-project-edit':
+      state.pickingListProject = state.prefs.lists.some((list) => list.id === value) ? value : null
+      return render(['header'])
+    case 'list-project-cancel':
+      state.pickingListProject = null
+      return render(['header'])
+    case 'list-project-pick':
+      return pickListProject(value)
     case 'list-delete':
       state.confirmList = value
       return render(['header'])
@@ -1282,6 +1330,7 @@ function onAct(act: string, target: HTMLElement): void {
       if (state.prefs.lists.some((list) => list.id === value)) {
         state.picker = null
         setPrefs({ list: value })
+        applyListProject()
         render(formRegion(scope))
         pickerElements(scope, 'list', true)[0]?.focus()
       }
@@ -1470,7 +1519,7 @@ function onInput(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEleme
     case 'title':
       return fitTitle(field as HTMLInputElement)
     case 'customProject':
-      return changeForm(scope, { customProject: field.value })
+      return changeForm(scope, { customProject: field.value, picked: true })
     case 'tags':
       return changeForm(scope, { tags: field.value })
     case 'due':
@@ -1688,6 +1737,7 @@ async function start(): Promise<void> {
   state.prefs = parsePrefs(prefs)
   colorProjects()
   state.draft = parseDraft(draft)
+  applyListProject()
   render()
 
   // Another open panel of this plugin, or the worker, changed the list.

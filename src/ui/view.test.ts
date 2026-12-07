@@ -98,6 +98,28 @@ test('the list menu switches lists, renames and deletes each one, and folds expo
   assert.ok(!listsPopover(stateOf()).includes('data-act="list-all"'))
 })
 
+test('the list menu shows and sets each list\'s default project', () => {
+  const prefs = (title: string, project?: string) => ({
+    ...DEFAULT_PREFS,
+    lists: [{ id: 'default', title, ...(project !== undefined ? { project } : {}) }]
+  })
+  // Each list's folder button says its default project, and opens the choice of it.
+  const guessed = listsPopover(stateOf({ prefs: prefs('Web') }))
+  assert.ok(guessed.includes('data-act="list-project-edit" title="Default project of &quot;Web&quot;: web (from the name)"'))
+  assert.ok(guessed.includes('data-value="default"'))
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Errands') })).includes('Default project of &quot;Errands&quot;: the last one used'))
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Web', 'orca') })).includes('Default project of &quot;Web&quot;: orca'))
+
+  const picking = listsPopover(stateOf({ prefs: prefs('Web', 'orca'), pickingListProject: 'default' }))
+  assert.ok(picking.includes('New to-dos in "Web" start with'))
+  assert.ok(!picking.includes('data-act="list-project-edit"'))
+  assert.ok(picking.includes('aria-checked="true" data-act="list-project-pick" data-value="p:orca"'))
+  assert.ok(picking.includes('aria-checked="false" data-act="list-project-pick" data-value="auto"'))
+  assert.ok(picking.includes('data-value="none"') && picking.includes('data-act="list-project-cancel"'))
+  // A default that no longer exists still shows.
+  assert.ok(listsPopover(stateOf({ prefs: prefs('Web', 'gone'), pickingListProject: 'default' })).includes('data-value="p:gone"'))
+})
+
 test('All lists shows every list\'s to-dos, labelled, and asks which list a new one goes to', () => {
   const prefs = { ...DEFAULT_PREFS, lists: [...DEFAULT_PREFS.lists, { id: 'work', title: 'Work' }], list: 'work' }
   const todos: Todo[] = [...seed, { id: 'w', text: 'Work thing', done: false, createdAt: NOW, list: 'work' }]
