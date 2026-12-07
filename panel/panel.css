@@ -1161,6 +1161,20 @@ button.meta-item:hover {
 }
 
 /* The address: a small outlined pill, so it reads as something to press; it copies itself. */
+/* The list a to-do is in, while every list is shown: a pill, first in the line, that opens it. */
+.meta-item.list-chip {
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  color: var(--orca-foreground);
+  font-weight: 500;
+}
+
+.meta-item.list-chip:hover,
+.meta-item.list-chip:focus-visible {
+  background: var(--subtle-strong);
+}
+
 .meta-item.ref {
   padding: 0 5px;
   border: 1px solid var(--edge);

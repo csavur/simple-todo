@@ -123,9 +123,10 @@ test('All lists shows every list\'s to-dos, labelled, and asks which list a new 
   assert.ok(!top.includes('data-act="title-edit"'))
 
   const rows = list(all, NOW, KINDS)
-  assert.ok(rows.includes('title="In the list Work"'))
-  assert.ok(rows.includes('title="In the list Simple Todo"'))
-  assert.ok(!list(stateOf({ todos, prefs }), NOW, KINDS).includes('title="In the list'))
+  // Each card says which list it is in, first, and a click opens that list.
+  assert.ok(rows.includes('class="meta-item list-chip" type="button" data-act="list-pick" data-value="work" data-tip="In the list Work: click to open it"'))
+  assert.ok(rows.includes('data-value="default" data-tip="In the list Simple Todo: click to open it"'))
+  assert.ok(!list(stateOf({ todos, prefs }), NOW, KINDS).includes('list-chip'))
 
   // The form asks which list, with the panel's own picker.
   const form = composer({ ...all, adding: true })

@@ -731,6 +731,10 @@ export function row(
   const report = agent?.report?.text ? agent.report : null
   const listTitle = state.prefs.lists.find((candidate) => candidate.id === (todo.list ?? DEFAULT_LIST))?.title ?? ''
   const meta = [
+    // Showing every list, which one a to-do is in comes first; a click opens that list.
+    state.allLists
+      ? `<button class="meta-item list-chip" type="button" data-act="list-pick" data-value="${e(todo.list ?? DEFAULT_LIST)}" data-tip="In the list ${e(listTitle)}: click to open it" aria-label="In the list ${e(listTitle)}, open it">${icon('list')}<span class="truncate">${e(listTitle)}</span></button>`
+      : '',
     priority === 'none'
       ? ''
       : `<span class="meta-item priority-text priority-${priority}">${icon('flag')}${PRIORITY_LABELS[priority]}</span>`,
@@ -740,7 +744,6 @@ export function row(
     progress.total > 0
       ? `<span class="meta-item progress" title="${progress.done} of ${progress.total} done"><span class="bar"><span style="width:${Math.round((progress.done / progress.total) * 100)}%"></span></span>${progress.done}/${progress.total}</span>`
       : '',
-    state.allLists ? `<span class="meta-item" title="In the list ${e(listTitle)}">${icon('list')}<span class="truncate">${e(listTitle)}</span></span>` : '',
     todo.project ? `<span class="meta-item project">${projectDot(state.prefs.projectColors, todo.project)}<span class="truncate">${e(todo.project)}</span></span>` : '',
     ...(todo.tags ?? []).map((tag) => `<button class="chip" type="button" data-act="tag" data-value="${e(tag)}" title="Show only #${e(tag)}">#${e(tag)}</button>`),
     agent
