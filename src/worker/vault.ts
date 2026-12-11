@@ -4,6 +4,9 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { VaultFile } from '../core/vault.ts'
 
+/** The largest note read as a list. */
+export const MAX_NOTE_BYTES = 5 * 1_048_576
+
 export interface VaultDisk {
   folder: string
   /** Whether the folder is there. A vault that is not (an unplugged drive) is not synced at all. */
@@ -29,8 +32,21 @@ export function vaultDiskAt(folder: string): VaultDisk {
       const notes = entries.filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
       const files: VaultFile[] = []
       for (const entry of notes) {
+        const path = join(folder, entry.name)
+        let size: number
         try {
-          files.push({ name: entry.name, text: await readFile(join(folder, entry.name), 'utf8') })
+          size = (await stat(path)).size
+        } catch {
+          // Gone between listing and reading: it is not there.
+          continue
+        }
+        // No list note is anywhere near this big. Reading one would take the worker down (and
+        // skipping it would read as the list removed in the vault), so nothing is synced.
+        if (size > MAX_NOTE_BYTES) {
+          throw new Error(`${entry.name} is ${(size / 1_048_576).toFixed(0)} MB, too big to be a list: not syncing until it is fixed or removed`)
+        }
+        try {
+          files.push({ name: entry.name, text: await readFile(path, 'utf8') })
         } catch {
           // Gone between listing and reading: it is not there.
         }

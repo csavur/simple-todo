@@ -209,6 +209,37 @@ test('a comment of the person\'s own, naming no to-do, stays part of the text', 
   assert.ok(result.todos.some((todo) => todo.text === 'Ask about %%the thing%% later'))
 })
 
+test('a stray %% before the hidden part does not hide it, so the line does not grow on every sync', () => {
+  const { files, base } = first()
+  const broken = edit(files, 'Home.md', (text) =>
+    text.replace('## Done', '## Done\n\n- [x] done:7%% %%id:z created:5 done:6%% ✅ 2026-03-01')
+  )
+  const parsed = parseNote(broken.find((file) => file.name === 'Home.md')!.text)
+  const item = parsed.items.find((entry) => entry.meta.id === 'z')!
+  assert.equal(item.first, 'done:7%% ✅ 2026-03-01')
+  let state = run({ files: broken, base })
+  let folder = broken.map((file) => state.writes.find((written) => written.name === file.name) ?? file)
+  for (let i = 0; i < 3; i++) {
+    state = run({ files: folder, base: state.base, todos: state.todos })
+    folder = folder.map((file) => state.writes.find((written) => written.name === file.name) ?? file)
+  }
+  assert.deepEqual(state.writes, [])
+  assert.equal(state.todos.filter((todo) => todo.text.startsWith('done:7')).length, 1)
+})
+
+test('hidden parts piled on one line become one: the first to-do, its address, the earliest times', () => {
+  const note = [
+    '---',
+    'simple-todo-list: default',
+    '---',
+    '',
+    '- [x] Ship it %%id:new created:30 done:40%% %%id:mid created:20 done:30%% %%WEB-9 id:old created:10 done:20%% #bug'
+  ].join('\n')
+  const [item] = parseNote(note).items
+  assert.equal(item.first, 'Ship it #bug')
+  assert.deepEqual(item.meta, { id: 'new', ref: 'WEB-9', created: 10, done: 20 })
+})
+
 test('a line typed in the vault is a new to-do, with its markers read', () => {
   const { files, base } = first()
   const typed = edit(files, 'Work.md', (text) => `${text}Call the bank !urgent #money due:tomorrow\n- [ ] Book flights\n`)

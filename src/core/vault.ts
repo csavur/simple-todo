@@ -147,6 +147,41 @@ function parseMeta(text: string): Meta {
   return meta
 }
 
+/**
+ * The line's hidden parts, and its text without them. A `%%…%%` that names no to-do is the
+ * person's own comment, and part of the text. More than one that names a to-do (left by older
+ * versions, or by two machines) are all taken out, so they cannot pile up: the first gives the
+ * to-do, a later one adds what it lacks, such as its address, and the earliest of their times
+ * is kept, as the copies were made after the to-do was. A stray `%%` before the
+ * hidden part does not hide it: each `%%` is tried as an opening, not only the first.
+ */
+function hiddenParts(head: string): { meta: Meta; text: string } {
+  const pattern = new RegExp(META.source, 'g')
+  let meta: Meta | null = null
+  let text = ''
+  let from = 0
+  let found: RegExpExecArray | null
+  while ((found = pattern.exec(head))) {
+    const part = parseMeta(found[1])
+    if (!part.id && !part.ref) {
+      // Not a hidden part: its closing `%%` may open one.
+      pattern.lastIndex = found.index + found[0].indexOf('%%') + 2
+      continue
+    }
+    const earliest = (key: 'created' | 'done' | 'archived') =>
+      meta?.[key] !== undefined && part[key] !== undefined ? Math.min(meta[key], part[key]) : (meta?.[key] ?? part[key])
+    meta = { ...part, ...meta, created: earliest('created'), done: earliest('done'), archived: earliest('archived') }
+    for (const key of ['created', 'done', 'archived'] as const) {
+      if (meta[key] === undefined) {
+        delete meta[key]
+      }
+    }
+    text += `${head.slice(from, found.index)} `
+    from = found.index + found[0].length
+  }
+  return { meta: meta ?? {}, text: text + head.slice(from) }
+}
+
 function tidyBlock(lines: readonly string[]): string {
   const tidy = lines.map((line) => line.trimEnd())
   while (tidy.length > 0 && tidy[tidy.length - 1] === '') {
@@ -185,17 +220,12 @@ export function parseNote(source: string): ParsedNote {
     if (!current) {
       return
     }
-    // A `%%…%%` that names no to-do is the person's own comment, and part of the text.
-    const found = META.exec(current.head)
-    const meta = found ? parseMeta(found[1]) : {}
-    const comment = found && (meta.id || meta.ref) ? found : null
-    const first = (comment ? `${current.head.slice(0, comment.index)} ${current.head.slice(comment.index + comment[0].length)}` : current.head)
-      .replace(/\s+/g, ' ')
-      .trim()
+    const { meta, text } = hiddenParts(current.head)
+    const first = text.replace(/\s+/g, ' ').trim()
     const body = tidyBlock(current.body).replace(/^\n+/, '')
     if (first || body) {
       items.push({
-        meta: comment ? meta : {},
+        meta,
         checked: current.checked,
         archived,
         first,
