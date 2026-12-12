@@ -97,8 +97,10 @@ test('a box ticked in the vault marks the to-do done, and keeps its agent link',
   assert.equal(sprint?.doneAt, NOW)
   assert.equal(sprint?.agent?.terminalId, 't1')
   assert.equal(sprint?.origin, 'agent')
+  // Ticked by hand: stamped as edited now, so an older copy from another machine loses to it.
+  assert.equal(sprint?.editedAt, NOW)
   // Rewritten under "Done", with the time it was done.
-  assert.ok(result.writes[0].text.includes('## Done\n\n- [x] Plan sprint %%id:d created:4 done:1000000 from:agent%%'))
+  assert.ok(result.writes[0].text.includes('## Done\n\n- [x] Plan sprint %%id:d created:4 done:1000000 edited:1000000 from:agent%%'))
 })
 
 test('a note carries the address and card color, and an edit in the vault keeps them and the agent\'s report', () => {
@@ -374,4 +376,13 @@ test('a done day written in another time zone is kept, so two machines do not re
   const fixed = run({ files: wrong, base })
   assert.equal(fixed.writes.length, 1)
   assert.ok(fixed.writes[0].text.includes(`done:3%% ✅ ${mine}`))
+})
+
+test('a line spliced from two machines\' versions keeps the later edit time, and an unstamped to-do is not rewritten', () => {
+  const note = parseNote('---\nsimple-todo-list: work\n---\n\n- [ ] One %%id:x created:1 edited:5%% %%id:x created:1 edited:9%%\n')
+  assert.equal(note.items[0].meta.edited, 9)
+  // A to-do from before edit times is written without one, and reads back unchanged.
+  const { files, base } = first()
+  assert.ok(!files[0].text.includes('edited:'))
+  assert.deepEqual(run({ files, base }).writes, [])
 })

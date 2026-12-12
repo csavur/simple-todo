@@ -87,6 +87,7 @@ interface Meta {
   created?: number
   done?: number
   archived?: number
+  edited?: number
   from?: string
 }
 
@@ -137,7 +138,7 @@ function parseMeta(text: string): Meta {
       meta.ref = value
     } else if (key === 'color' && isHue(value)) {
       meta.color = value
-    } else if (key === 'created' || key === 'done' || key === 'archived') {
+    } else if (key === 'created' || key === 'done' || key === 'archived' || key === 'edited') {
       const time = Number(value)
       if (Number.isFinite(time)) {
         meta[key] = time
@@ -152,7 +153,7 @@ function parseMeta(text: string): Meta {
  * person's own comment, and part of the text. More than one that names a to-do (left by older
  * versions, or by two machines) are all taken out, so they cannot pile up: the first gives the
  * to-do, a later one adds what it lacks, such as its address, and the earliest of their times
- * is kept, as the copies were made after the to-do was. A stray `%%` before the
+ * is kept, as the copies were made after the to-do was; of its edit times, the latest. A stray `%%` before the
  * hidden part does not hide it: each `%%` is tried as an opening, not only the first.
  */
 function hiddenParts(head: string): { meta: Meta; text: string } {
@@ -170,8 +171,9 @@ function hiddenParts(head: string): { meta: Meta; text: string } {
     }
     const earliest = (key: 'created' | 'done' | 'archived') =>
       meta?.[key] !== undefined && part[key] !== undefined ? Math.min(meta[key], part[key]) : (meta?.[key] ?? part[key])
-    meta = { ...part, ...meta, created: earliest('created'), done: earliest('done'), archived: earliest('archived') }
-    for (const key of ['created', 'done', 'archived'] as const) {
+    const edited = meta?.edited !== undefined && part.edited !== undefined ? Math.max(meta.edited, part.edited) : (meta?.edited ?? part.edited)
+    meta = { ...part, ...meta, created: earliest('created'), done: earliest('done'), archived: earliest('archived'), edited }
+    for (const key of ['created', 'done', 'archived', 'edited'] as const) {
       if (meta[key] === undefined) {
         delete meta[key]
       }
@@ -332,6 +334,7 @@ export function renderItem(todo: Todo, doneDay?: string): string {
     `created:${todo.createdAt}`,
     todo.doneAt !== undefined ? `done:${todo.doneAt}` : '',
     todo.archivedAt !== undefined ? `archived:${todo.archivedAt}` : '',
+    todo.editedAt !== undefined ? `edited:${todo.editedAt}` : '',
     todo.origin === 'agent' ? 'from:agent' : '',
     todo.color ? `color:${todo.color}` : ''
   ].filter(Boolean)
@@ -384,7 +387,9 @@ function canon(todo: Todo): string {
     listOf(todo),
     todo.origin ?? null,
     todo.ref ?? null,
-    todo.color ?? null
+    todo.color ?? null,
+    // Only when set: a to-do from before edit times reads as unchanged.
+    ...(todo.editedAt !== undefined ? [todo.editedAt] : [])
   ])
 }
 
@@ -463,6 +468,7 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     due: _due,
     doneAt: _doneAt,
     archivedAt: _archivedAt,
+    editedAt: _editedAt,
     list: _list,
     origin: _origin,
     ref: _ref,
@@ -498,6 +504,7 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     ...(fields.due ? { due: fields.due } : {}),
     ...(doneAt !== undefined ? { doneAt } : {}),
     ...(archivedAt !== undefined ? { archivedAt } : {}),
+    ...(item.meta.edited !== undefined ? { editedAt: item.meta.edited } : {}),
     ...(list !== DEFAULT_LIST ? { list } : {}),
     ...(item.meta.from === 'agent' || previous?.origin === 'agent' ? { origin: 'agent' as const } : {}),
     ...(item.meta.color ? { color: item.meta.color } : {})
@@ -661,8 +668,12 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     for (const item of note.items) {
       if (!item.meta.id) {
         typed.push({ item, list })
-      } else if (!inNotes.has(item.meta.id)) {
-        inNotes.set(item.meta.id, { item, list })
+      } else {
+        // Two lines for one to-do (a sync service kept both machines' versions): the newer one.
+        const other = inNotes.get(item.meta.id)
+        if (!other || (item.meta.edited ?? 0) > (other.item.meta.edited ?? 0)) {
+          inNotes.set(item.meta.id, { item, list })
+        }
       }
     }
   }
@@ -685,25 +696,39 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     const was = base.todos[todo.id]
     const found = inNotes.get(todo.id)
     const changedHere = !was || canon(todo) !== was.todo
+    // Changed here since the last sync: stamped now, so an older version from elsewhere loses to it.
+    const mine = changedHere && was ? { ...todo, editedAt: now } : todo
     if (!synced.has(list)) {
       todos.push(todo)
     } else if (!found) {
       // Not in any note: removed there, unless it changed here since (or is new here).
       if (changedHere) {
-        todos.push(todo)
+        todos.push(mine)
       }
     } else {
       const changedThere = !was || itemKey(found.list, found.item.archived, found.item.block) !== was.item
+      const theirs = found.item.meta.edited ?? 0
+      const ours = todo.editedAt ?? 0
       if (changedThere && !changedHere) {
-        const next = fromItem(found.item, todo.id, found.list, todo, now, today)
-        if (next) {
-          todos.push(next)
+        if (theirs < ours) {
+          // An older version than this machine's (a sync service put back an earlier copy): kept, and written again.
+          notes.push(`"${todo.text.split('\n')[0]}" came back older from the vault; kept the newer version`)
+          todos.push(todo)
+        } else {
+          const next = fromItem(found.item, todo.id, found.list, todo, now, today)
+          if (next) {
+            // Changed by hand in the note, with its edit time left as it was: stamped now.
+            todos.push(theirs === ours && canon(next) !== canon(todo) ? { ...next, editedAt: now } : next)
+          }
         }
+      } else if (changedThere && !was && theirs > ours) {
+        // Nothing in step yet (a new folder, a machine joining): the newer version.
+        todos.push(fromItem(found.item, todo.id, found.list, todo, now, today) ?? todo)
       } else {
         if (changedThere && was) {
-          notes.push(`"${todo.text.split('\n')[0]}" changed in both places; kept the plugin's`)
+          notes.push(`"${todo.text.split('\n')[0]}" changed in both places; kept the newer, this machine's`)
         }
-        todos.push(todo)
+        todos.push(mine)
       }
     }
   }

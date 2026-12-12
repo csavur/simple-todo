@@ -149,3 +149,129 @@ test('two machines reordering at once settle on one order', () => {
   const order = (m: Machine) => [false, true].map((done) => m.todos.filter((todo) => todo.done === done).map((todo) => todo.id).join()).join(' | ')
   assert.equal(order(one), order(other))
 })
+
+// --- Obsidian closed on one machine: each machine has its own copy of the folder, and Obsidian
+// Sync copies notes between them only while it runs. The plugin keeps syncing with its own copy.
+
+/** Obsidian Sync carrying every note of one machine's copy over the other's. */
+function carry(from: Map<string, string>, to: Map<string, string>): void {
+  for (const [name, text] of from) {
+    to.set(name, text)
+  }
+}
+
+const MINUTE = 60_000
+
+function textOf(m: Machine, id: string): string | undefined {
+  return m.todos.find((todo) => todo.id === id)?.text
+}
+
+/** A desktop and a laptop in step, each with its own copy of the folder. */
+function inStep(): { desktop: Machine; laptop: Machine; atDesk: Map<string, string>; atLap: Map<string, string> } {
+  const desktop = machine('America/New_York')
+  const laptop = machine('America/Chicago')
+  const atDesk = new Map<string, string>()
+  const atLap = new Map<string, string>()
+  sync(desktop, atDesk, NEAR_MIDNIGHT)
+  carry(atDesk, atLap)
+  sync(laptop, atLap, NEAR_MIDNIGHT)
+  return { desktop, laptop, atDesk, atLap }
+}
+
+function edit(m: Machine, id: string, text: string): void {
+  m.todos = m.todos.map((todo) => (todo.id === id ? { ...todo, text } : todo))
+}
+
+/** Both machines sync with their own copies for a while, Obsidian Sync carrying both ways. */
+function runTogether(desktop: Machine, laptop: Machine, atDesk: Map<string, string>, atLap: Map<string, string>, at: number): number[] {
+  const busy: number[] = []
+  // As Obsidian Sync does: a note changed on one side since it last carried it goes to the other.
+  const last = new Map(atDesk)
+  const exchange = () => {
+    for (const name of new Set([...atDesk.keys(), ...atLap.keys()])) {
+      const desk = atDesk.get(name)
+      const lap = atLap.get(name)
+      if (desk !== last.get(name) && desk !== undefined) {
+        atLap.set(name, desk)
+      } else if (lap !== last.get(name) && lap !== undefined) {
+        atDesk.set(name, lap)
+      }
+      last.set(name, atDesk.get(name) as string)
+    }
+  }
+  for (let round = 0; round < 8; round++) {
+    const wrote = sync(desktop, atDesk, at + round * 5_000) + sync(laptop, atLap, at + round * 5_000)
+    exchange()
+    if (wrote > 0) {
+      busy.push(round)
+    }
+  }
+  return busy
+}
+
+test('an edit on the laptop while Obsidian is closed on the desktop reaches the desktop when it opens', () => {
+  const { desktop, laptop, atDesk, atLap } = inStep()
+  // The desktop's Obsidian is closed: its plugin keeps syncing its own, now stale, copy.
+  edit(laptop, 'a', 'Edited on the laptop')
+  sync(laptop, atLap, NEAR_MIDNIGHT + 10 * MINUTE)
+  sync(desktop, atDesk, NEAR_MIDNIGHT + 11 * MINUTE)
+  assert.equal(textOf(desktop, 'a'), 'Open one')
+  // Obsidian opens on the desktop and brings the laptop's note.
+  carry(atLap, atDesk)
+  const busy = runTogether(desktop, laptop, atDesk, atLap, NEAR_MIDNIGHT + 60 * MINUTE)
+  assert.equal(textOf(desktop, 'a'), 'Edited on the laptop')
+  assert.equal(textOf(laptop, 'a'), 'Edited on the laptop')
+  assert.ok(busy.every((round) => round < 2), `still writing in rounds ${busy.join(', ')}`)
+})
+
+for (const kept of ['the desktop', 'the laptop'] as const) {
+  test(`edited on both while apart: the later edit wins, even when Obsidian keeps ${kept}'s copy`, () => {
+    const { desktop, laptop, atDesk, atLap } = inStep()
+    // The desktop edits first (12:57 Eastern), the laptop later (12:01 Central, 4 minutes on).
+    edit(desktop, 'a', 'Edited on the desktop')
+    sync(desktop, atDesk, NEAR_MIDNIGHT + 20 * MINUTE)
+    edit(laptop, 'a', 'Edited on the laptop, later')
+    sync(laptop, atLap, NEAR_MIDNIGHT + 24 * MINUTE)
+    // Obsidian Sync meets the two copies and keeps one of them for both machines.
+    if (kept === 'the desktop') {
+      carry(atDesk, atLap)
+    } else {
+      carry(atLap, atDesk)
+    }
+    const busy = runTogether(desktop, laptop, atDesk, atLap, NEAR_MIDNIGHT + 60 * MINUTE)
+    assert.equal(textOf(desktop, 'a'), 'Edited on the laptop, later')
+    assert.equal(textOf(laptop, 'a'), 'Edited on the laptop, later')
+    assert.ok(busy.every((round) => round < 3), `still writing in rounds ${busy.join(', ')}`)
+  })
+}
+
+test('edited on both while apart, the desktop later: the desktop\'s edit wins', () => {
+  const { desktop, laptop, atDesk, atLap } = inStep()
+  edit(laptop, 'a', 'Edited on the laptop')
+  sync(laptop, atLap, NEAR_MIDNIGHT + 20 * MINUTE)
+  edit(desktop, 'a', 'Edited on the desktop, later')
+  sync(desktop, atDesk, NEAR_MIDNIGHT + 30 * MINUTE)
+  carry(atLap, atDesk)
+  runTogether(desktop, laptop, atDesk, atLap, NEAR_MIDNIGHT + 60 * MINUTE)
+  assert.equal(textOf(desktop, 'a'), 'Edited on the desktop, later')
+  assert.equal(textOf(laptop, 'a'), 'Edited on the desktop, later')
+})
+
+test('when Obsidian keeps both machines\' lines for one to-do, the later one stays and the other goes', () => {
+  const { desktop, laptop, atDesk, atLap } = inStep()
+  edit(desktop, 'a', 'Edited on the desktop')
+  sync(desktop, atDesk, NEAR_MIDNIGHT + 20 * MINUTE)
+  edit(laptop, 'a', 'Edited on the laptop, later')
+  sync(laptop, atLap, NEAR_MIDNIGHT + 24 * MINUTE)
+  // A merge that kept both versions of the line, the newer one second.
+  const lineOf = (text: string) => text.split('\n').find((line) => line.includes('id:a '))!
+  const merged = atDesk.get('Home.md')!.replace(lineOf(atDesk.get('Home.md')!), `${lineOf(atDesk.get('Home.md')!)}\n${lineOf(atLap.get('Home.md')!)}`)
+  atDesk.set('Home.md', merged)
+  atLap.set('Home.md', merged)
+  runTogether(desktop, laptop, atDesk, atLap, NEAR_MIDNIGHT + 60 * MINUTE)
+  assert.equal(textOf(desktop, 'a'), 'Edited on the laptop, later')
+  assert.equal(textOf(laptop, 'a'), 'Edited on the laptop, later')
+  for (const text of [atDesk.get('Home.md')!, atLap.get('Home.md')!]) {
+    assert.equal(text.split('\n').filter((line) => line.includes('id:a ')).length, 1)
+  }
+})
