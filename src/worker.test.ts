@@ -777,7 +777,7 @@ test('keeps the lists in step with the vault folder set in its settings', async 
   // Typed in a note, it got an address, which the next sync writes into the note.
   assert.equal((stored.at(-1) as unknown as { ref?: string }).ref, 'TODO-3')
   await handle.look()
-  assert.match(vault.files.get('Work.md')!, /- \[ \] Plan sprint %%TODO-3 id:\S+ created:\d+%%/)
+  assert.match(vault.files.get('Work.md')!, /- \[ \] Plan sprint %%TODO-3 id:\S+ created:\d+(?: edited:\d+)?%%/)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })

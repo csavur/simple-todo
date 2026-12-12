@@ -87,6 +87,7 @@ interface Meta {
   created?: number
   done?: number
   archived?: number
+  edited?: number
   from?: string
 }
 
@@ -137,7 +138,7 @@ function parseMeta(text: string): Meta {
       meta.ref = value
     } else if (key === 'color' && isHue(value)) {
       meta.color = value
-    } else if (key === 'created' || key === 'done' || key === 'archived') {
+    } else if (key === 'created' || key === 'done' || key === 'archived' || key === 'edited') {
       const time = Number(value)
       if (Number.isFinite(time)) {
         meta[key] = time
@@ -145,6 +146,42 @@ function parseMeta(text: string): Meta {
     }
   }
   return meta
+}
+
+/**
+ * The line's hidden parts, and its text without them. A `%%…%%` that names no to-do is the
+ * person's own comment, and part of the text. More than one that names a to-do (left by older
+ * versions, or by two machines) are all taken out, so they cannot pile up: the first gives the
+ * to-do, a later one adds what it lacks, such as its address, and the earliest of their times
+ * is kept, as the copies were made after the to-do was; of its edit times, the latest. A stray `%%` before the
+ * hidden part does not hide it: each `%%` is tried as an opening, not only the first.
+ */
+function hiddenParts(head: string): { meta: Meta; text: string } {
+  const pattern = new RegExp(META.source, 'g')
+  let meta: Meta | null = null
+  let text = ''
+  let from = 0
+  let found: RegExpExecArray | null
+  while ((found = pattern.exec(head))) {
+    const part = parseMeta(found[1])
+    if (!part.id && !part.ref) {
+      // Not a hidden part: its closing `%%` may open one.
+      pattern.lastIndex = found.index + found[0].indexOf('%%') + 2
+      continue
+    }
+    const earliest = (key: 'created' | 'done' | 'archived') =>
+      meta?.[key] !== undefined && part[key] !== undefined ? Math.min(meta[key], part[key]) : (meta?.[key] ?? part[key])
+    const edited = meta?.edited !== undefined && part.edited !== undefined ? Math.max(meta.edited, part.edited) : (meta?.edited ?? part.edited)
+    meta = { ...part, ...meta, created: earliest('created'), done: earliest('done'), archived: earliest('archived'), edited }
+    for (const key of ['created', 'done', 'archived', 'edited'] as const) {
+      if (meta[key] === undefined) {
+        delete meta[key]
+      }
+    }
+    text += `${head.slice(from, found.index)} `
+    from = found.index + found[0].length
+  }
+  return { meta: meta ?? {}, text: text + head.slice(from) }
 }
 
 function tidyBlock(lines: readonly string[]): string {
@@ -185,17 +222,12 @@ export function parseNote(source: string): ParsedNote {
     if (!current) {
       return
     }
-    // A `%%…%%` that names no to-do is the person's own comment, and part of the text.
-    const found = META.exec(current.head)
-    const meta = found ? parseMeta(found[1]) : {}
-    const comment = found && (meta.id || meta.ref) ? found : null
-    const first = (comment ? `${current.head.slice(0, comment.index)} ${current.head.slice(comment.index + comment[0].length)}` : current.head)
-      .replace(/\s+/g, ' ')
-      .trim()
+    const { meta, text } = hiddenParts(current.head)
+    const first = text.replace(/\s+/g, ' ').trim()
     const body = tidyBlock(current.body).replace(/^\n+/, '')
     if (first || body) {
       items.push({
-        meta: comment ? meta : {},
+        meta,
         checked: current.checked,
         archived,
         first,
@@ -252,19 +284,49 @@ export function projectTag(project: string): string {
 }
 
 /** What the line shows after the text, in the order the Tasks plugin writes it. */
-function fieldsOf(todo: Todo): string[] {
+function fieldsOf(todo: Todo, doneDay?: string): string[] {
   const priority = priorityOf(todo)
   return [
     ...(todo.tags ?? []).map((tag) => `#${tag}`),
     todo.project ? projectTag(todo.project) : '',
     priority === 'none' ? '' : PRIORITY_SIGNS[priority],
     todo.due ? `📅 ${todo.due}` : '',
-    todo.done && todo.doneAt !== undefined ? `✅ ${dayOf(todo.doneAt)}` : ''
+    todo.done && todo.doneAt !== undefined ? `✅ ${doneDay ?? dayOf(todo.doneAt)}` : ''
   ].filter(Boolean)
 }
 
+/** Every day a moment falls on somewhere in the world, from UTC-12 to UTC+14. */
+function daysAround(time: number): string[] {
+  const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10)
+  const days = [utcDay(time - 12 * 3_600_000)]
+  for (let at = time - 12 * 3_600_000; at <= time + 14 * 3_600_000; at += 3_600_000) {
+    if (days[days.length - 1] !== utcDay(at)) {
+      days.push(utcDay(at))
+    }
+  }
+  return days
+}
+
+/**
+ * The ✅ day each done to-do shows in a note, where it is a day the to-do was finished on in some
+ * time zone. Machines in different zones show the same moment as different days; keeping the day
+ * already written stops each one from rewriting the note back to its own day on every sync.
+ */
+export function doneDaysOf(previous: ParsedNote | null, todos: readonly Todo[]): Map<string, string> {
+  const shown = new Map<string, string>()
+  const doneAt = new Map(todos.filter((todo) => todo.done && todo.doneAt !== undefined).map((todo) => [todo.id, todo.doneAt as number]))
+  for (const item of previous?.items ?? []) {
+    const at = item.meta.id ? doneAt.get(item.meta.id) : undefined
+    const day = parseLine(item.first, dayOf(Date.now())).doneDay
+    if (at !== undefined && day && daysAround(at).includes(day)) {
+      shown.set(item.meta.id as string, day)
+    }
+  }
+  return shown
+}
+
 /** One to-do as a list item: its first line, the hidden part and its fields, the rest indented under it. */
-export function renderItem(todo: Todo): string {
+export function renderItem(todo: Todo, doneDay?: string): string {
   const [first, ...rest] = todo.text.split('\n')
   const meta = [
     todo.ref ?? '',
@@ -272,10 +334,11 @@ export function renderItem(todo: Todo): string {
     `created:${todo.createdAt}`,
     todo.doneAt !== undefined ? `done:${todo.doneAt}` : '',
     todo.archivedAt !== undefined ? `archived:${todo.archivedAt}` : '',
+    todo.editedAt !== undefined ? `edited:${todo.editedAt}` : '',
     todo.origin === 'agent' ? 'from:agent' : '',
     todo.color ? `color:${todo.color}` : ''
   ].filter(Boolean)
-  const head = [`- [${todo.done ? 'x' : ' '}]`, first.trim(), `%%${meta.join(' ')}%%`, ...fieldsOf(todo)]
+  const head = [`- [${todo.done ? 'x' : ' '}]`, first.trim(), `%%${meta.join(' ')}%%`, ...fieldsOf(todo, doneDay)]
     .filter(Boolean)
     .join(' ')
   // Only blank lines go: the body's own indentation (a nested list) is part of it.
@@ -285,7 +348,8 @@ export function renderItem(todo: Todo): string {
 
 /** A list's note: the frontmatter and preamble it had, then open, done and archived to-dos. */
 export function renderNote(listId: string, todos: readonly Todo[], previous: ParsedNote | null): string {
-  const blocks = (pick: (todo: Todo) => boolean) => todos.filter(pick).map(renderItem)
+  const shown = doneDaysOf(previous, todos)
+  const blocks = (pick: (todo: Todo) => boolean) => todos.filter(pick).map((todo) => renderItem(todo, shown.get(todo.id)))
   const open = blocks((todo) => todo.archivedAt === undefined && !todo.done)
   const done = blocks((todo) => todo.archivedAt === undefined && todo.done)
   const archived = blocks((todo) => todo.archivedAt !== undefined)
@@ -323,7 +387,9 @@ function canon(todo: Todo): string {
     listOf(todo),
     todo.origin ?? null,
     todo.ref ?? null,
-    todo.color ?? null
+    todo.color ?? null,
+    // Only when set: a to-do from before edit times reads as unchanged.
+    ...(todo.editedAt !== undefined ? [todo.editedAt] : [])
   ])
 }
 
@@ -402,6 +468,7 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     due: _due,
     doneAt: _doneAt,
     archivedAt: _archivedAt,
+    editedAt: _editedAt,
     list: _list,
     origin: _origin,
     ref: _ref,
@@ -437,6 +504,7 @@ function fromItem(item: VaultItem, id: string, list: string, previous: Todo | un
     ...(fields.due ? { due: fields.due } : {}),
     ...(doneAt !== undefined ? { doneAt } : {}),
     ...(archivedAt !== undefined ? { archivedAt } : {}),
+    ...(item.meta.edited !== undefined ? { editedAt: item.meta.edited } : {}),
     ...(list !== DEFAULT_LIST ? { list } : {}),
     ...(item.meta.from === 'agent' || previous?.origin === 'agent' ? { origin: 'agent' as const } : {}),
     ...(item.meta.color ? { color: item.meta.color } : {})
@@ -454,6 +522,72 @@ export function parseBase(stored: unknown): VaultBase | null {
     return null
   }
   return raw as VaultBase
+}
+
+/** The ids of a note's to-dos, in the order they are written. */
+function idsIn(note: ParsedNote): string[] {
+  return note.items.flatMap((item) => (item.meta.id ? [item.meta.id] : []))
+}
+
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  const common = new Set(a.filter((id) => b.includes(id)))
+  const x = a.filter((id) => common.has(id))
+  const y = b.filter((id) => common.has(id))
+  return x.every((id, index) => id === y[index])
+}
+
+/**
+ * Puts each list's to-dos in the order its note has them, when the order was changed there and
+ * not here. Otherwise machines that keep a list in different orders (one was reordered by
+ * dragging) would each write the note in their own order, in turn, for ever.
+ */
+function followNoteOrder(
+  todos: Todo[],
+  before: readonly Todo[],
+  noteOf: ReadonlyMap<string, { note: ParsedNote }>,
+  base: VaultBase,
+  synced: ReadonlySet<string>
+): void {
+  for (const [list, { note }] of noteOf) {
+    if (!synced.has(list)) {
+      continue
+    }
+    const there = idsIn(note)
+    const was = base.lists[list] ? idsIn(parseNote(base.lists[list].text)) : null
+    // In the note's order of sections: open, then done, then archived.
+    const section = (todo: Todo) => (todo.archivedAt !== undefined ? 2 : todo.done ? 1 : 0)
+    const here = before
+      .filter((todo) => listOf(todo) === list)
+      .map((todo, index) => ({ todo, index }))
+      .sort((a, b) => section(a.todo) - section(b.todo) || a.index - b.index)
+      .map(({ todo }) => todo.id)
+    // Changed here since the last sync: this machine's order goes into the note.
+    if (was && !sameOrder(here, was)) {
+      continue
+    }
+    if (was && sameOrder(there, was)) {
+      continue
+    }
+    const rank = new Map(there.map((id, index) => [id, index]))
+    const slots: number[] = []
+    const own: Todo[] = []
+    todos.forEach((todo, index) => {
+      if (listOf(todo) === list) {
+        slots.push(index)
+        own.push(todo)
+      }
+    })
+    // A to-do the note does not have yet stays just after the one it followed.
+    let last = -1
+    const keyed = own.map((todo, index) => {
+      last = rank.get(todo.id) ?? last + 1e-6
+      return { todo, key: last, index }
+    })
+    keyed.sort((a, b) => a.key - b.key || a.index - b.index)
+    slots.forEach((slot, index) => {
+      todos[slot] = keyed[index].todo
+    })
+  }
 }
 
 export function syncVault(input: VaultSyncInput): VaultSyncResult {
@@ -534,8 +668,12 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     for (const item of note.items) {
       if (!item.meta.id) {
         typed.push({ item, list })
-      } else if (!inNotes.has(item.meta.id)) {
-        inNotes.set(item.meta.id, { item, list })
+      } else {
+        // Two lines for one to-do (a sync service kept both machines' versions): the newer one.
+        const other = inNotes.get(item.meta.id)
+        if (!other || (item.meta.edited ?? 0) > (other.item.meta.edited ?? 0)) {
+          inNotes.set(item.meta.id, { item, list })
+        }
       }
     }
   }
@@ -558,25 +696,39 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
     const was = base.todos[todo.id]
     const found = inNotes.get(todo.id)
     const changedHere = !was || canon(todo) !== was.todo
+    // Changed here since the last sync: stamped now, so an older version from elsewhere loses to it.
+    const mine = changedHere && was ? { ...todo, editedAt: now } : todo
     if (!synced.has(list)) {
       todos.push(todo)
     } else if (!found) {
       // Not in any note: removed there, unless it changed here since (or is new here).
       if (changedHere) {
-        todos.push(todo)
+        todos.push(mine)
       }
     } else {
       const changedThere = !was || itemKey(found.list, found.item.archived, found.item.block) !== was.item
+      const theirs = found.item.meta.edited ?? 0
+      const ours = todo.editedAt ?? 0
       if (changedThere && !changedHere) {
-        const next = fromItem(found.item, todo.id, found.list, todo, now, today)
-        if (next) {
-          todos.push(next)
+        if (theirs < ours) {
+          // An older version than this machine's (a sync service put back an earlier copy): kept, and written again.
+          notes.push(`"${todo.text.split('\n')[0]}" came back older from the vault; kept the newer version`)
+          todos.push(todo)
+        } else {
+          const next = fromItem(found.item, todo.id, found.list, todo, now, today)
+          if (next) {
+            // Changed by hand in the note, with its edit time left as it was: stamped now.
+            todos.push(theirs === ours && canon(next) !== canon(todo) ? { ...next, editedAt: now } : next)
+          }
         }
+      } else if (changedThere && !was && theirs > ours) {
+        // Nothing in step yet (a new folder, a machine joining): the newer version.
+        todos.push(fromItem(found.item, todo.id, found.list, todo, now, today) ?? todo)
       } else {
         if (changedThere && was) {
-          notes.push(`"${todo.text.split('\n')[0]}" changed in both places; kept the plugin's`)
+          notes.push(`"${todo.text.split('\n')[0]}" changed in both places; kept the newer, this machine's`)
         }
-        todos.push(todo)
+        todos.push(mine)
       }
     }
   }
@@ -600,6 +752,7 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
       todos.push(todo)
     }
   })
+  followNoteOrder(todos, input.todos, noteOf, base, synced)
 
   // --- the notes, as they now should be
   const writes: VaultFile[] = []
@@ -628,8 +781,9 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
       writes.push({ name, text })
     }
     next.lists[list.id] = { title: list.title, file: name, text }
+    const shown = doneDaysOf(found?.note ?? null, own)
     for (const todo of own) {
-      next.todos[todo.id] = { todo: canon(todo), item: itemKey(list.id, todo.archivedAt !== undefined, renderItem(todo)) }
+      next.todos[todo.id] = { todo: canon(todo), item: itemKey(list.id, todo.archivedAt !== undefined, renderItem(todo, shown.get(todo.id))) }
     }
   }
 
