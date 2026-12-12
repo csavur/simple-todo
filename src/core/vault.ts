@@ -517,6 +517,72 @@ export function parseBase(stored: unknown): VaultBase | null {
   return raw as VaultBase
 }
 
+/** The ids of a note's to-dos, in the order they are written. */
+function idsIn(note: ParsedNote): string[] {
+  return note.items.flatMap((item) => (item.meta.id ? [item.meta.id] : []))
+}
+
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  const common = new Set(a.filter((id) => b.includes(id)))
+  const x = a.filter((id) => common.has(id))
+  const y = b.filter((id) => common.has(id))
+  return x.every((id, index) => id === y[index])
+}
+
+/**
+ * Puts each list's to-dos in the order its note has them, when the order was changed there and
+ * not here. Otherwise machines that keep a list in different orders (one was reordered by
+ * dragging) would each write the note in their own order, in turn, for ever.
+ */
+function followNoteOrder(
+  todos: Todo[],
+  before: readonly Todo[],
+  noteOf: ReadonlyMap<string, { note: ParsedNote }>,
+  base: VaultBase,
+  synced: ReadonlySet<string>
+): void {
+  for (const [list, { note }] of noteOf) {
+    if (!synced.has(list)) {
+      continue
+    }
+    const there = idsIn(note)
+    const was = base.lists[list] ? idsIn(parseNote(base.lists[list].text)) : null
+    // In the note's order of sections: open, then done, then archived.
+    const section = (todo: Todo) => (todo.archivedAt !== undefined ? 2 : todo.done ? 1 : 0)
+    const here = before
+      .filter((todo) => listOf(todo) === list)
+      .map((todo, index) => ({ todo, index }))
+      .sort((a, b) => section(a.todo) - section(b.todo) || a.index - b.index)
+      .map(({ todo }) => todo.id)
+    // Changed here since the last sync: this machine's order goes into the note.
+    if (was && !sameOrder(here, was)) {
+      continue
+    }
+    if (was && sameOrder(there, was)) {
+      continue
+    }
+    const rank = new Map(there.map((id, index) => [id, index]))
+    const slots: number[] = []
+    const own: Todo[] = []
+    todos.forEach((todo, index) => {
+      if (listOf(todo) === list) {
+        slots.push(index)
+        own.push(todo)
+      }
+    })
+    // A to-do the note does not have yet stays just after the one it followed.
+    let last = -1
+    const keyed = own.map((todo, index) => {
+      last = rank.get(todo.id) ?? last + 1e-6
+      return { todo, key: last, index }
+    })
+    keyed.sort((a, b) => a.key - b.key || a.index - b.index)
+    slots.forEach((slot, index) => {
+      todos[slot] = keyed[index].todo
+    })
+  }
+}
+
 export function syncVault(input: VaultSyncInput): VaultSyncResult {
   const { folder, now, today } = input
   const base = input.base && input.base.folder === folder ? input.base : emptyBase(folder)
@@ -661,6 +727,7 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
       todos.push(todo)
     }
   })
+  followNoteOrder(todos, input.todos, noteOf, base, synced)
 
   // --- the notes, as they now should be
   const writes: VaultFile[] = []

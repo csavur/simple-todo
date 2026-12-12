@@ -33,6 +33,7 @@ import { listRemoteProjects, mergeProjects } from './worker/remote.ts'
 import { syncSkill } from './worker/skill.ts'
 import { vaultDiskAt, type VaultDisk } from './worker/vault.ts'
 import { parseBase, syncVault } from './core/vault.ts'
+import { emptyGuard, guardWrites } from './core/vaultGuard.ts'
 import { parsePrefs } from './ui/state.ts'
 
 const STATUS_BAR_ITEM = 'open'
@@ -434,6 +435,9 @@ function start(
 
   /** Keeps the lists in step with the vault folder, when one is set. */
   let vaultSaid = ''
+  // What this machine wrote to each note lately, to notice a tug-of-war with another machine.
+  let guard = emptyGuard()
+  let heldSaid = ''
   const sayOnce = (text: string): void => {
     if (text && text !== vaultSaid) {
       text.split('\n').forEach((line) => orca.log(line))
@@ -452,6 +456,7 @@ function start(
     }
     let moved: { title: string; count: number }[] = []
     let firstList = ''
+    const held: string[] = []
     await changeTodos(async (todos) => {
       const [files, storedPrefs, storedBase] = await Promise.all([
         disk.read(),
@@ -474,12 +479,15 @@ function start(
       for (const name of result.deletes) {
         await disk.remove(name)
       }
-      for (const file of result.writes) {
+      const guarded = guardWrites(result.writes, files, now, guard)
+      guard = guarded.state
+      for (const file of guarded.writes) {
         await disk.write(file)
       }
-      if (result.writes.length + result.deletes.length > 0) {
-        orca.log(`vault: wrote ${result.writes.length} note(s), removed ${result.deletes.length}`)
+      if (guarded.writes.length + result.deletes.length > 0) {
+        orca.log(`vault: wrote ${guarded.writes.length} note(s), removed ${result.deletes.length}`)
       }
+      held.push(...guarded.held.filter((note) => note.first).map(({ name, why }) => `${name}: ${why}`))
       // Only the lists change, here in the queue the panel's preference changes also go through,
       // so the preferences read above are still the stored ones.
       if (JSON.stringify(result.lists) !== JSON.stringify(prefs.lists)) {
@@ -497,6 +505,15 @@ function start(
       // writes it into the note, for the other machines.
       return JSON.stringify(result.todos) === JSON.stringify(todos) ? todos : withAddresses(result.todos)
     })
+    // Held writes: said aloud once, as the note is no longer kept in step from this machine.
+    if (held.length > 0 && held.join('; ') !== heldSaid) {
+      heldSaid = held.join('; ')
+      held.forEach((note) => orca.log(`vault: not writing ${note}`))
+      await orca.host.call('notifications.show', {
+        title: 'Simple Todo paused writing to Obsidian',
+        body: `${heldSaid}. Your to-dos are safe; it tries again in 30 minutes.`
+      })
+    }
     // A list whose note went from the vault: said aloud, as its to-dos moved somewhere else.
     if (moved.length > 0) {
       const what = moved.map(({ title, count }) => `"${title}" (${count} to-do${count === 1 ? '' : 's'})`).join(', ')
