@@ -358,3 +358,20 @@ test('frontmatter and text above the to-dos are kept', () => {
     '---\nsimple-todo-list: work\ntags: [todo]\n---\n\nSome notes\n\n- [ ] One %%id:x created:1%%\n'
   )
 })
+
+test('a done day written in another time zone is kept, so two machines do not rewrite it in turn', () => {
+  const { files, base } = first()
+  const mine = dayOf(3)
+  const theirs = ['1969-12-31', '1970-01-01'].find((day) => day !== mine) as string
+  const elsewhere = edit(files, 'Home.md', (text) => text.replace(`✅ ${mine}`, `✅ ${theirs}`))
+  const again = run({ files: elsewhere, base })
+  assert.deepEqual(again.writes, [])
+  assert.deepEqual(again.todos, todos)
+  // The next sync from the base it leaves is just as quiet.
+  assert.deepEqual(run({ files: elsewhere, base: again.base }).writes, [])
+  // A day the to-do was not finished on anywhere is put right.
+  const wrong = edit(files, 'Home.md', (text) => text.replace(`✅ ${mine}`, '✅ 1970-01-05'))
+  const fixed = run({ files: wrong, base })
+  assert.equal(fixed.writes.length, 1)
+  assert.ok(fixed.writes[0].text.includes(`done:3%% ✅ ${mine}`))
+})

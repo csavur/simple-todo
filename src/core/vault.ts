@@ -282,19 +282,49 @@ export function projectTag(project: string): string {
 }
 
 /** What the line shows after the text, in the order the Tasks plugin writes it. */
-function fieldsOf(todo: Todo): string[] {
+function fieldsOf(todo: Todo, doneDay?: string): string[] {
   const priority = priorityOf(todo)
   return [
     ...(todo.tags ?? []).map((tag) => `#${tag}`),
     todo.project ? projectTag(todo.project) : '',
     priority === 'none' ? '' : PRIORITY_SIGNS[priority],
     todo.due ? `📅 ${todo.due}` : '',
-    todo.done && todo.doneAt !== undefined ? `✅ ${dayOf(todo.doneAt)}` : ''
+    todo.done && todo.doneAt !== undefined ? `✅ ${doneDay ?? dayOf(todo.doneAt)}` : ''
   ].filter(Boolean)
 }
 
+/** Every day a moment falls on somewhere in the world, from UTC-12 to UTC+14. */
+function daysAround(time: number): string[] {
+  const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10)
+  const days = [utcDay(time - 12 * 3_600_000)]
+  for (let at = time - 12 * 3_600_000; at <= time + 14 * 3_600_000; at += 3_600_000) {
+    if (days[days.length - 1] !== utcDay(at)) {
+      days.push(utcDay(at))
+    }
+  }
+  return days
+}
+
+/**
+ * The ✅ day each done to-do shows in a note, where it is a day the to-do was finished on in some
+ * time zone. Machines in different zones show the same moment as different days; keeping the day
+ * already written stops each one from rewriting the note back to its own day on every sync.
+ */
+export function doneDaysOf(previous: ParsedNote | null, todos: readonly Todo[]): Map<string, string> {
+  const shown = new Map<string, string>()
+  const doneAt = new Map(todos.filter((todo) => todo.done && todo.doneAt !== undefined).map((todo) => [todo.id, todo.doneAt as number]))
+  for (const item of previous?.items ?? []) {
+    const at = item.meta.id ? doneAt.get(item.meta.id) : undefined
+    const day = parseLine(item.first, dayOf(Date.now())).doneDay
+    if (at !== undefined && day && daysAround(at).includes(day)) {
+      shown.set(item.meta.id as string, day)
+    }
+  }
+  return shown
+}
+
 /** One to-do as a list item: its first line, the hidden part and its fields, the rest indented under it. */
-export function renderItem(todo: Todo): string {
+export function renderItem(todo: Todo, doneDay?: string): string {
   const [first, ...rest] = todo.text.split('\n')
   const meta = [
     todo.ref ?? '',
@@ -305,7 +335,7 @@ export function renderItem(todo: Todo): string {
     todo.origin === 'agent' ? 'from:agent' : '',
     todo.color ? `color:${todo.color}` : ''
   ].filter(Boolean)
-  const head = [`- [${todo.done ? 'x' : ' '}]`, first.trim(), `%%${meta.join(' ')}%%`, ...fieldsOf(todo)]
+  const head = [`- [${todo.done ? 'x' : ' '}]`, first.trim(), `%%${meta.join(' ')}%%`, ...fieldsOf(todo, doneDay)]
     .filter(Boolean)
     .join(' ')
   // Only blank lines go: the body's own indentation (a nested list) is part of it.
@@ -315,7 +345,8 @@ export function renderItem(todo: Todo): string {
 
 /** A list's note: the frontmatter and preamble it had, then open, done and archived to-dos. */
 export function renderNote(listId: string, todos: readonly Todo[], previous: ParsedNote | null): string {
-  const blocks = (pick: (todo: Todo) => boolean) => todos.filter(pick).map(renderItem)
+  const shown = doneDaysOf(previous, todos)
+  const blocks = (pick: (todo: Todo) => boolean) => todos.filter(pick).map((todo) => renderItem(todo, shown.get(todo.id)))
   const open = blocks((todo) => todo.archivedAt === undefined && !todo.done)
   const done = blocks((todo) => todo.archivedAt === undefined && todo.done)
   const archived = blocks((todo) => todo.archivedAt !== undefined)
@@ -658,8 +689,9 @@ export function syncVault(input: VaultSyncInput): VaultSyncResult {
       writes.push({ name, text })
     }
     next.lists[list.id] = { title: list.title, file: name, text }
+    const shown = doneDaysOf(found?.note ?? null, own)
     for (const todo of own) {
-      next.todos[todo.id] = { todo: canon(todo), item: itemKey(list.id, todo.archivedAt !== undefined, renderItem(todo)) }
+      next.todos[todo.id] = { todo: canon(todo), item: itemKey(list.id, todo.archivedAt !== undefined, renderItem(todo, shown.get(todo.id))) }
     }
   }
 
