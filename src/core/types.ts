@@ -69,6 +69,11 @@ export interface Todo {
   doneAt?: number
   /** When it was archived: out of the lists, still searchable under "Archived". */
   archivedAt?: number
+  /**
+   * When it was last changed, as the vault sync first saw it (within a sync of the change): which
+   * of two machines' versions is newer, when both changed it before seeing the other's.
+   */
+  editedAt?: number
   /** The list it belongs to; absent means the first list (`DEFAULT_LIST`). */
   list?: string
   agent?: AgentLink

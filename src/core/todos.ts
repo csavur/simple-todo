@@ -189,6 +189,7 @@ export function parseTodos(stored: unknown): Todo[] {
       ...(typeof raw.due === 'string' && DAY.test(raw.due) ? { due: raw.due } : {}),
       ...(typeof raw.doneAt === 'number' ? { doneAt: raw.doneAt } : {}),
       ...(typeof raw.archivedAt === 'number' ? { archivedAt: raw.archivedAt } : {}),
+      ...(typeof raw.editedAt === 'number' ? { editedAt: raw.editedAt } : {}),
       ...(typeof raw.list === 'string' && raw.list && raw.list !== DEFAULT_LIST ? { list: raw.list } : {}),
       ...(agent ? { agent } : {}),
       ...(raw.origin === 'agent' ? { origin: 'agent' as const } : {}),
